@@ -149,6 +149,22 @@ type accountCard struct {
 	OpeningDate  string
 }
 
+// accountTypeOrder is where each type of account goes in a list sorted by
+// type: debit, then credit, then savings.
+var accountTypeOrder = map[string]int{"debit": 0, "credit": 1, "savings": 2}
+
+// byType sorts cards by type, keeping their order within a type.
+func byType(cards []*accountCard) []*accountCard {
+	rank := func(t string) int {
+		if r, ok := accountTypeOrder[t]; ok {
+			return r
+		}
+		return len(accountTypeOrder)
+	}
+	sort.SliceStable(cards, func(i, j int) bool { return rank(cards[i].Type) < rank(cards[j].Type) })
+	return cards
+}
+
 func (a *App) accountCards(counts map[string]int) ([]*accountCard, error) {
 	list, err := a.Accounts.List(counts)
 	if err != nil {
@@ -536,6 +552,7 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	cards = byType(cards)
 	allRows, err := a.Repos.Transactions.DisplayRows(f, accountID)
 	if err != nil {
 		return err
@@ -1019,6 +1036,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	cards = byType(cards)
 	s := a.Settings.Get()
 	aiSet, err := loadAISetup(a.Repos.AIConfig)
 	if err != nil {

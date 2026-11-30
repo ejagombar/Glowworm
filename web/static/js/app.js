@@ -1288,6 +1288,24 @@ function queriesConvID() {
   return main ? main.dataset.conversationId || "" : "";
 }
 
+// The Transactions page's account cards scroll sideways on a phone; each card
+// is a link, so choosing one loads the page afresh. Keep where the row was
+// scrolled to, for this tab, so it doesn't jump back to the start.
+document.addEventListener("DOMContentLoaded", () => {
+  const grid = document.getElementById("accountsGrid");
+  if (!grid) return;
+  const KEY = "glowworm-accounts-x";
+  let saved = null;
+  try { saved = sessionStorage.getItem(KEY); } catch (e) {}
+  if (saved !== null) grid.scrollLeft = Number(saved) || 0;
+  else grid.querySelector(".account-card.selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const save = () => { try { sessionStorage.setItem(KEY, String(Math.round(grid.scrollLeft))); } catch (e) {} };
+  let timer = 0;
+  grid.addEventListener("scroll", () => { clearTimeout(timer); timer = setTimeout(save, 100); }, { passive: true });
+  grid.addEventListener("click", save);
+  addEventListener("pagehide", save);
+});
+
 function initQueriesScroll() {
   const box = queriesScrollBox();
   if (!box) return;
