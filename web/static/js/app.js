@@ -794,16 +794,31 @@ document.addEventListener("DOMContentLoaded", () => {
 // The keyboard: while it's up iOS lets the page scroll further, and in a
 // home screen app it can leave the page scrolled into space that's no
 // longer there once it goes. When it goes, put the page back within its
-// content.
+// content. The app's frame is fixed to the screen and scrolls inside, so
+// there the window itself belongs at the top: iOS can still leave it a
+// little way down (after the keyboard, or on coming back to the app),
+// which slides the masthead off the top. Put it back whenever the app is
+// shown again too.
 (() => {
   const field = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  const vv = window.visualViewport;
   const settle = () => {
     if (field(document.activeElement)) return;
+    if (document.querySelector(".app.shell")) {
+      if (window.scrollY !== 0 || window.scrollX !== 0 || (vv && vv.scale <= 1.01 && vv.offsetTop > 0)) window.scrollTo(0, 0);
+      return;
+    }
     const max = Math.max(0, document.documentElement.scrollHeight - document.documentElement.clientHeight);
     window.scrollTo(window.scrollX, Math.min(window.scrollY, max));
   };
   document.addEventListener("focusout", () => setTimeout(settle, 120));
-  const vv = window.visualViewport;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    settle();
+    setTimeout(settle, 300); // iOS can shift it again as it finishes showing the app
+  });
+  window.addEventListener("pageshow", () => { settle(); setTimeout(settle, 300); });
+  window.addEventListener("focus", () => setTimeout(settle, 60));
   if (vv) {
     let up = false;
     vv.addEventListener("resize", () => {
@@ -811,6 +826,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (up && !now) setTimeout(settle, 60);
       up = now;
     });
+    // Any other drift of the window, outside typing.
+    let t = 0;
+    vv.addEventListener("scroll", () => { clearTimeout(t); t = setTimeout(settle, 150); });
   }
 })();
 
