@@ -180,34 +180,46 @@ function barGeom(data, W, H) {
   });
   (data.targets || []).forEach((t) => { if (Number(t.value) > max) max = Number(t.value); });
   const scale = max || 1; // an empty chart would otherwise divide by zero
-  const padL = 46, padB = 30, padT = 14, padR = 10;
-  const innerW = W - padL - padR, innerH = H - padT - padB;
+  const padL = 46, padT = 14, padR = 10;
+  const innerW = W - padL - padR;
   const groupW = innerW / Math.max(labels.length, 1);
+  const ticks = barTickLabels(labels, groupW, H);
+  const padB = ticks.padB;
+  const innerH = H - padT - padB;
   const across = stacked ? 1 : Math.max(s.length, 1);
   const barW = Math.min(stacked || across === 1 ? 64 : 40, (groupW * 0.82) / across);
   const cx = (i) => padL + i * groupW + groupW / 2;
   const py = (v) => padT + innerH - (Math.max(Number(v) || 0, 0) / scale) * innerH;
-  return { series: s, labels, stacked, max, padL, padB, padT, padR, innerW, innerH, groupW, barW, across, cx, py };
+  return { series: s, labels, stacked, max, padL, padB, padT, padR, innerW, innerH, groupW, barW, across, cx, py, ticks };
 }
 
-// Every step-th label, with step chosen so the widest label fits its slot.
-// Names (not dates) are shortened to fit first, so every bar keeps one if it can.
-function barTickLabels(labels, groupW) {
-  let texts = labels.map(chartAxisLabel);
-  const fits = Math.floor((groupW - 10) / 6); // ~6px a glyph at 10.5px, plus a gap
+// The labels under the bars, and the room they take below the chart. Every
+// bar gets its name: flat when the names fit (shortened a little if need
+// be), else slanted, which needs only a line's width a bar. Only bars too
+// thin for even that (dozens of days, say) are labelled every few.
+const GLYPH = 6; // ~px a character at 10.5px
+function barTickLabels(labels, groupW, H) {
+  const texts = labels.map((l) => chartAxisLabel(l, Infinity)); // cut to fit below
   const dates = labels.every((l) => /^\d{4}-\d{2}/.test(String(l ?? "")));
-  if (!dates && fits >= 5) texts = texts.map((t) => (t.length > fits ? t.slice(0, fits - 1) + "…" : t));
+  const cut = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+  const all = (list, step = 1) => list.map((text, i) => ({ i, text })).filter(({ i }) => i % step === 0);
+  const fits = Math.floor((groupW - 10) / GLYPH);
   const widest = texts.reduce((m, t) => Math.max(m, t.length), 0);
-  const step = Math.max(1, Math.ceil((widest * 6 + 10) / Math.max(groupW, 1)));
-  const out = [];
-  for (let i = 0; i < texts.length; i += step) out.push({ i, text: texts[i] });
-  return out;
+  if (widest <= fits) return { slant: false, items: all(texts), padB: 30 };
+  if (!dates && fits >= 10) return { slant: false, items: all(texts.map((t) => cut(t, fits))), padB: 30 };
+  // Slanted at 45°, a label of n characters drops ~n·GLYPH·0.71 below the
+  // axis; names are cut so the labels take at most a third of the height.
+  const most = Math.max(6, Math.min(16, Math.floor((H / 3 - 16) / (GLYPH * 0.71))));
+  const slanted = dates ? texts : texts.map((t) => cut(t, most));
+  const longest = slanted.reduce((m, t) => Math.max(m, t.length), 0);
+  const step = Math.max(1, Math.ceil(13 / Math.max(groupW, 1)));
+  return { slant: true, items: all(slanted, step), padB: Math.round(longest * GLYPH * 0.71 + 18) };
 }
 
 function barChartSVG(data, width = 640, height = 260) {
   const W = width, H = height;
   const g = barGeom(data, W, H);
-  const { series: s, labels, max, padL, padR, innerW, groupW, barW, cx, py } = g;
+  const { series: s, labels, max, padL, padR, innerW, barW, cx, py } = g;
 
   let parts = [];
   axisTicks(max).forEach((t) => {
@@ -241,8 +253,16 @@ function barChartSVG(data, width = 640, height = 260) {
   });
 
   parts.push(targetLinesSVG(data.targets, padL, W - padR, py, data.format));
-  barTickLabels(labels, groupW).forEach(({ i, text }) => {
+  g.ticks.items.forEach(({ i, text }) => {
     const x = cx(i);
+    if (g.ticks.slant) {
+      const y = base + 12;
+      // The first labels slant towards the left edge: cut them to fit.
+      const room = Math.max(3, Math.floor((x + 3) / (GLYPH * 0.71)));
+      const t = text.length > room ? text.slice(0, room - 1) + "…" : text;
+      parts.push(`<text x="${x + 3}" y="${y}" text-anchor="end" transform="rotate(-45 ${x + 3} ${y})" class="chart-tooltip">${esc(t)}</text>`);
+      return;
+    }
     const anchor = labels.length === 1 ? "middle" : x - padL < 30 ? "start" : padL + innerW - x < 30 ? "end" : "middle";
     parts.push(`<text x="${x}" y="${H - 8}" text-anchor="${anchor}" class="chart-tooltip">${esc(text)}</text>`);
   });
@@ -567,7 +587,8 @@ function pieChartSVG(data) {
   const colors = data.colors || WIDGET_COLORS;
   const sum = values.reduce((a, b) => a + b, 0);
   const total = sum || 1; // only to divide by: an empty chart would otherwise divide by zero
-  const W = 260, H = 260, cx = 130, cy = 130, r = 92, inner = 56;
+  // Just room for the ring, so the space it takes is all chart.
+  const W = 196, H = 196, cx = 98, cy = 98, r = 92, inner = 56;
   let angle = -Math.PI / 2;
   const parts = [];
   values.forEach((v, i) => {
@@ -621,7 +642,7 @@ function shortLabel(l) {
   return s.length > 8 ? s.slice(0, 7) + "…" : s;
 }
 
-function chartAxisLabel(l) {
+function chartAxisLabel(l, most = 12) {
   const s = String(l ?? "");
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
     const d = new Date(s.slice(0, 10) + "T00:00:00");
@@ -631,7 +652,7 @@ function chartAxisLabel(l) {
     const d = new Date(s + "-01T00:00:00");
     if (!isNaN(d)) return d.toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
   }
-  return s.length > 12 ? s.slice(0, 11) + "…" : s;
+  return s.length > most ? s.slice(0, most - 1) + "…" : s;
 }
 function chartTooltipLabel(l) {
   const s = String(l ?? "");
