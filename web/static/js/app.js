@@ -2347,7 +2347,7 @@ function modelPicker(root) {
   if (!root) return null;
   const input = root.querySelector("input");
   const list = root.querySelector(".model-picker-list");
-  const AUTO = { key: "", id: "", name: "Auto (default model)" };
+  const AUTO = { key: "", id: "", name: input.placeholder || "Auto (default model)" };
   const label = (m) => m.name || m.id;
   const keyOf = (m) => (m.key !== undefined ? m.key : m.id);
   const marker = (m) => (m.short ? `<span class="model-provider" data-provider="${esc(m.provider || "")}">${esc(m.short)}</span>` : "");
@@ -2442,6 +2442,7 @@ function setupAISettings(root) {
   const testList = document.getElementById("aiTestResults");
   const queryPicker = modelPicker(document.getElementById("aiModelQueries"));
   const catPicker = modelPicker(document.getElementById("aiModelCat"));
+  const docPicker = modelPicker(document.getElementById("aiModelDoc"));
   let current = "";
   let keyUnlocked = false;
 
@@ -2555,6 +2556,8 @@ function setupAISettings(root) {
       const models = (b.models || []).map((m) => ({ ...m, key: `${m.provider}:${m.id}`, short: short(m.provider) }));
       queryPicker?.setModels(models, pickerFallback);
       catPicker?.setModels(models, pickerFallback);
+      // Only models that read PDFs themselves.
+      docPicker?.setModels(models.filter((m) => m.pdf), pickerFallback);
       setStatus((b.sources || []).filter((src) => src.error).map((src) =>
         aiProblemHTML(src.label, src.error, "Showing a built-in list of its models instead.")));
     } catch (e) {
@@ -2564,7 +2567,7 @@ function setupAISettings(root) {
 
   const roleModels = () => {
     const out = {};
-    for (const [role, picker] of [["queries", queryPicker], ["categorisation", catPicker]]) {
+    for (const [role, picker] of [["queries", queryPicker], ["categorisation", catPicker], ["documents", docPicker]]) {
       const v = picker ? picker.value : "";
       const i = v.indexOf(":");
       out[role] = i > 0 ? v.slice(i + 1) : "";
@@ -4244,12 +4247,21 @@ document.addEventListener("DOMContentLoaded", () => {
     try { id = localStorage.getItem("glowworm-import-account") || ""; } catch (e) {}
     return accounts.some((a) => a.id === id) ? id : (accounts[0] ? accounts[0].id : "");
   };
-  const upload = (file) => {
+  // PDFs can go several at once (a statement a month, say), to be read by
+  // the AI; any other file goes on its own.
+  const isPDF = (f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf";
+  const upload = (list) => {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    if (files.length > 1 && !files.every(isPDF)) {
+      flowMessage("Only PDFs can be imported several at once. Import other files one at a time.", true);
+      return;
+    }
     const fd = new FormData();
-    fd.append("file", file);
+    files.forEach((f) => fd.append("file", f));
     const acc = lastImportAccount();
     if (acc) fd.append("account_id", acc);
-    flowMessage(`<span class="spinner"></span> Reading ${esc(file.name)}…`);
+    flowMessage(`<span class="spinner"></span> ${files.length > 1 ? `Uploading ${files.length} PDFs…` : `Reading ${esc(files[0].name)}…`}`);
     dataVersion.hold(); // the import's review lives only on this page
     fetch("/api/v1/imports", {
       method: "POST",
@@ -4271,12 +4283,12 @@ document.addEventListener("DOMContentLoaded", () => {
   dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
   dropzone.addEventListener("drop", (e) => {
     e.preventDefault(); dropzone.classList.remove("drag");
-    if (e.dataTransfer.files.length) upload(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files.length) upload(e.dataTransfer.files);
   });
   // The whole box opens the picker; the inner "browse files" button just bubbles here.
   dropzone.addEventListener("click", (e) => { if (e.target !== fileInput) fileInput.click(); });
   fileInput.addEventListener("change", () => {
-    if (fileInput.files.length) upload(fileInput.files[0]);
+    if (fileInput.files.length) upload(fileInput.files);
     fileInput.value = "";
   });
 
@@ -4517,7 +4529,44 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // back, when set, is where Cancel on the Columns step returns: the review
   // it was opened from.
+  // A PDF import is read by the AI before anything else: each statement is
+  // listed with how it's going, then the import carries on to its review.
+  const readPDFs = (b) => {
+    const files = (b.detection && b.detection.files) || [b.filename];
+    openFlow(`
+      <div class="panel category-form pdf-reading">
+        <h3 class="category-form-title"><span class="spinner"></span> Reading ${files.length > 1 ? `${files.length} statements` : "the statement"} with AI</h3>
+        <p class="muted">Each statement can take a minute or two.</p>
+        <ul class="pdf-files">${files.map((f, i) => `<li data-pdf="${i}"><span class="pdf-file-name">${esc(f)}</span><span class="pdf-file-state muted">Waiting</span></li>`).join("")}</ul>
+      </div>`);
+    const state = (i, cls, html) => {
+      const li = flowBox.querySelector(`[data-pdf="${i}"]`);
+      if (!li) return;
+      li.className = cls;
+      li.querySelector(".pdf-file-state").innerHTML = html;
+    };
+    let finished = false;
+    const es = new EventSource(`/api/v1/imports/${b.id}/pdf/stream`);
+    const reload = () => fetch(`/api/v1/imports/${b.id}`).then((r) => jsonOk(r)).then((nb) => {
+      if (nb.status === "detecting") { flowMessage("The statements are still being read. Reload this page in a minute to carry on.", true); return; }
+      renderBatch(nb);
+    }).catch((e) => flowMessage(`Couldn't load the import: ${esc(e.message || "network error")}`, true));
+    es.onmessage = (ev) => {
+      let p;
+      try { p = JSON.parse(ev.data); } catch { return; }
+      if (p.phase === "pdf_start") state(p.index || 0, "reading", '<span class="spinner"></span> Reading…');
+      else if (p.phase === "pdf_done") state(p.index || 0, "done", `<svg class="icon"><use href="#i-check"/></svg> ${plural(p.rows || 0, "transaction")}`);
+      else if (p.phase === "pdf_failed") state(p.index || 0, "failed", `<svg class="icon"><use href="#i-alert"/></svg> ${esc(String(p.message || "").replace(/^[^:]*: /, ""))}`);
+      else if (p.phase === "pdf_complete") { finished = true; es.close(); reload(); }
+      else if (p.phase === "error") { finished = true; es.close(); flowMessage(`Couldn't read the PDFs: ${esc(p.message || "")}`, true); }
+    };
+    // EventSource tries again by itself, and the server picks up the
+    // reading already under way; give up once it has closed for good.
+    es.onerror = () => { if (!finished && es.readyState === EventSource.CLOSED) reload(); };
+  };
+
   const renderBatch = (b, back) => {
+    if (b.detection && b.detection.kind === "pdf" && b.status === "detecting") { readPDFs(b); return; }
     if (b.status === "failed") {
       const why = b.parse_error || "The file could not be read.";
       openFlow(`
@@ -4759,6 +4808,37 @@ document.addEventListener("DOMContentLoaded", () => {
     }).catch(() => flowMessage("Couldn't load the review — is the server running?", true));
   };
 
+  // What reading each PDF found, checked against the statement's own
+  // balances, and every transaction read, in statement order, to compare
+  // with the PDFs.
+  function pdfStatementsHTML(d, R) {
+    const sts = d.statements || [];
+    const money = (v, cc) => fmtMoneySigned(Math.round(parseFloat(v) * 100), cc || d.target_currency || "GBP");
+    const items = sts.map((st) => {
+      const period = st.period_start && st.period_end ? `${dayMonthYearJS(st.period_start)} – ${dayMonthYearJS(st.period_end)}` : "";
+      let check = "";
+      if (st.error) check = `<span class="pdf-check bad"><svg class="icon"><use href="#i-alert"/></svg> Couldn't be read: ${esc(st.error)}</span>`;
+      else if (st.mismatch) check = `<span class="pdf-check bad"><svg class="icon"><use href="#i-alert"/></svg> Doesn't add up: the statement goes from ${esc(money(st.opening, st.currency))} to ${esc(money(st.closing, st.currency))}, the transactions read come to ${esc(money(st.sum, st.currency))}. Check for a missing or misread line.</span>`;
+      else if (st.closing) check = `<span class="pdf-check ok"><svg class="icon"><use href="#i-check"/></svg> Adds up to the closing balance, ${esc(money(st.closing, st.currency))}</span>`;
+      else check = `<span class="pdf-check muted">No balances on the statement to check against</span>`;
+      return `<li><div class="pdf-statement-head"><strong>${esc(st.file)}</strong><span class="muted">${esc(period)}${period ? " · " : ""}${plural(st.rows || 0, "transaction")}</span></div>${check}</li>`;
+    }).join("");
+    const rows = R.groups.flatMap((g) => g.rows).concat(R.dups).sort((a, b) => a.line_no - b.line_no);
+    let at = 0;
+    const tables = sts.filter((st) => st.rows).map((st) => {
+      const mine = rows.slice(at, at + st.rows);
+      at += st.rows;
+      return `<tbody><tr class="pdf-rows-file"><th colspan="3">${esc(st.file)}</th></tr>${mine.map((row) => `<tr>
+        <td class="cell-sub cell-date">${dateHTML(row.date)}</td><td>${esc(row.description)}</td>
+        <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>`).join("")}</tbody>`;
+    }).join("");
+    return `<div class="pdf-statements">
+        <ul class="pdf-statement-list">${items}</ul>
+        ${tables ? `<details class="pdf-rows"><summary>Every transaction read, as on the statements</summary>
+          <div style="overflow-x:auto"><table class="tx-table">${tables}</table></div></details>` : ""}
+      </div>`;
+  }
+
   function renderReview(R) {
     const b = R.batch;
     const d = b.detection || null;
@@ -4781,8 +4861,9 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
           </div>
           <p class="muted review-file">${esc(b.filename || "")}${b.schema_name ? ` · read as ${esc(b.schema_name)}` : ""}
-            ${d ? ' · <button class="link" type="button" id="reviewColumns">Change columns</button>' : ""}</p>
+            ${d && d.kind !== "pdf" ? ' · <button class="link" type="button" id="reviewColumns">Change columns</button>' : ""}</p>
         </div>
+        ${d && d.kind === "pdf" ? pdfStatementsHTML(d, R) : ""}
         <ol class="cat-pipeline">
           <li data-step="local"><span class="step-num">1</span><div><strong>Quick match</strong><span class="step-note"></span></div></li>
           <li data-step="ai"><span class="step-num">2</span><div><strong>AI</strong><span class="step-note">${R.aiAvailable ? "" : `Not set up · <a href="/settings">Settings</a>`}</span></div></li>

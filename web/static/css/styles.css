@@ -2401,3 +2401,24 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .update-note p { margin: 0 0 6px; font-size: 13px; line-height: 1.45; }
 .update-note p:last-child { margin-bottom: 0; }
 .update-note code { user-select: all; }
+
+/* PDF imports: reading each statement, then checking what was read. */
+.pdf-files, .pdf-statement-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.pdf-files li { display: flex; justify-content: space-between; gap: 12px; align-items: center; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.pdf-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pdf-file-state { display: inline-flex; align-items: center; gap: 6px; flex: none; text-align: right; }
+.pdf-files li.done .pdf-file-state { color: var(--text); }
+.pdf-files li.failed { flex-wrap: wrap; }
+.pdf-files li.failed .pdf-file-state { color: var(--danger); flex: 1 1 auto; justify-content: flex-end; text-align: left; }
+.pdf-files li.done .icon { color: var(--primary); }
+.pdf-statements { margin: 12px 0 4px; }
+.pdf-statement-list li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.pdf-statement-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.pdf-statement-head strong { overflow-wrap: anywhere; }
+.pdf-check { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; }
+.pdf-check .icon { flex: none; margin-top: 2px; }
+.pdf-check.ok .icon { color: var(--primary); }
+.pdf-check.bad { color: var(--danger); }
+.pdf-rows { margin-top: 10px; font-size: 13px; }
+.pdf-rows summary { cursor: pointer; color: var(--primary); }
+.pdf-rows .pdf-rows-file th { text-align: left; padding-top: 12px; font-weight: 600; }
