@@ -82,6 +82,19 @@ func (p *Mock) CompleteStructured(req *StructuredRequest) (string, *Usage, error
 			"action": "run_query",
 			"sql":    "SELECT c.name, SUM(-t.amount_minor) AS total FROM transactions t LEFT JOIN categories c ON c.id = t.category_id WHERE t.type = 'expense' AND t.deleted_at IS NULL GROUP BY c.name ORDER BY total DESC LIMIT 10",
 		}), &Usage{Model: "mock"}, nil
+	case "statement_extraction":
+		// A small credit card statement: owed 10.00, then a purchase made in
+		// euros, another purchase and a payment, leaving 40.00 owed.
+		return marshal(map[string]any{
+			"statement": map[string]any{"institution": "Mock Bank", "currency": "GBP",
+				"period_start": "2026-05-01", "period_end": "2026-05-31",
+				"opening_balance": "-10.00", "closing_balance": "-40.00"},
+			"transactions": [][]any{
+				{"2026-05-03", "Cafe Lumen", "-8.23", "9.50", "EUR"},
+				{"2026-05-10", "Book Barn", "-31.77", "", ""},
+				{"2026-05-20", "Payment received", "10.00", "", ""},
+			},
+		}), &Usage{Model: "mock"}, nil
 	case "schema_naming":
 		return marshal(map[string]any{"name": "Mock CSV"}), &Usage{Model: "mock"}, nil
 	case "merchant_extraction":

@@ -128,7 +128,8 @@ func New(cfg config.Config, db *store.DB, secret *crypto.Secret, log *slog.Logge
 	app.Settings = &settings.Service{DB: db, Repos: rp.Settings, Audit: writer}
 	app.Setup = &setup.Service{DB: db, Users: rp.Users, Settings: rp.Settings, Audit: writer}
 
-	provider, queryProvider := resolveProviders(db, secret, log)
+	clients := resolveProviders(db, secret, log)
+	provider, queryProvider := clients.cat, clients.queries
 	app.Cat = &categoriser.Service{
 		DB: db, Categories: rp.Categories, Settings: rp.Settings,
 		Audit: writer, Provider: provider,
@@ -142,7 +143,7 @@ func New(cfg config.Config, db *store.DB, secret *crypto.Secret, log *slog.Logge
 	}
 	app.Imports = &imports.Service{
 		DB: db, Accounts: rp.Accounts, Txs: rp.Transactions, Audit: writer,
-		Cat: app.Cat, Provider: provider, DisplayCC: displayCC, Log: log,
+		Cat: app.Cat, Provider: provider, DocProvider: clients.docs, DisplayCC: displayCC, Log: log,
 	}
 	if cfg.ExchangeRates != "off" {
 		app.Imports.FX = &fx.Frankfurter{DB: db}

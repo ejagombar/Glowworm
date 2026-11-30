@@ -352,6 +352,23 @@ func (p *Ollama) CompleteStructured(req *StructuredRequest) (string, *Usage, err
 	}, validJSON)
 }
 
+// DefaultModel is the model a provider uses when none is chosen.
+func DefaultModel(provider string) string {
+	switch provider {
+	case "openai":
+		return "gpt-4o-mini"
+	case "openrouter":
+		return "openai/gpt-4o-mini"
+	case "anthropic":
+		return "claude-3-5-haiku-latest"
+	case "google":
+		return "gemini-2.0-flash"
+	case "ollama":
+		return "llama3.1"
+	}
+	return ""
+}
+
 func EffectiveModel(p Provider) string {
 	switch v := p.(type) {
 	case *OpenAI:

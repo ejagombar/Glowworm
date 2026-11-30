@@ -135,13 +135,29 @@
                         aria-controls="aiCatModelInfo" aria-label="About the categorisation model">i</button>
                 </div>
                 <div class="info-popover" id="aiCatModelInfo" hidden>
-                    <p class="muted">Categorises imports and reads statement layouts.</p>
+                    <p class="muted">Categorises imported transactions.</p>
                 </div>
                 <div class="model-picker" id="aiModelCat" data-value="{{.AICatModel}}">
                     <input class="field" id="aiModelCatInput" type="text" autocomplete="off" spellcheck="false"
                         role="combobox" aria-expanded="false" aria-controls="aiModelCatList"
                         placeholder="Auto (default model)" />
                     <ul class="model-picker-list" id="aiModelCatList" role="listbox" hidden></ul>
+                </div>
+            </div>
+            <div class="field-row">
+                <div class="label-row">
+                    <label for="aiModelDocInput">PDF import model</label>
+                    <button class="info-btn" type="button" data-info-toggle="aiDocModelInfo" aria-expanded="false"
+                        aria-controls="aiDocModelInfo" aria-label="About the PDF import model">i</button>
+                </div>
+                <div class="info-popover" id="aiDocModelInfo" hidden>
+                    <p class="muted">Reads PDF statements on the Import page. Only models that read PDFs themselves are listed. Auto uses the categorisation model when it can.</p>
+                </div>
+                <div class="model-picker" id="aiModelDoc" data-value="{{.AIDocModel}}">
+                    <input class="field" id="aiModelDocInput" type="text" autocomplete="off" spellcheck="false"
+                        role="combobox" aria-expanded="false" aria-controls="aiModelDocList"
+                        placeholder="Auto (categorisation model)" />
+                    <ul class="model-picker-list" id="aiModelDocList" role="listbox" hidden></ul>
                 </div>
             </div>
             {{/* The model lists load by themselves; this only speaks up when that fails. */}}

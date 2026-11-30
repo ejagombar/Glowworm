@@ -22,9 +22,12 @@ import (
 const (
 	modelRoleCategorisation = "categorisation"
 	modelRoleQueries        = "queries"
+	// modelRoleDocuments reads PDF statements, so it must be a model that
+	// reads PDFs (ai.SupportsPDF).
+	modelRoleDocuments = "documents"
 )
 
-var modelRoles = []string{modelRoleQueries, modelRoleCategorisation}
+var modelRoles = []string{modelRoleQueries, modelRoleCategorisation, modelRoleDocuments}
 
 // aiSetup is the saved AI configuration: the connected providers and the
 // model chosen for each role.
@@ -80,6 +83,16 @@ func (s *aiSetup) pickerValue(role string) string {
 	return p + ":" + m
 }
 
+// docPickerValue is the PDF model as its picker holds it: only one chosen
+// for it, never the categorisation model it may fall back to.
+func (s *aiSetup) docPickerValue() string {
+	p, m := s.models[modelRoleDocuments+"_provider"], s.models[modelRoleDocuments]
+	if p == "" || m == "" || s.keys[p] == nil {
+		return ""
+	}
+	return p + ":" + m
+}
+
 func (s *aiSetup) client(secret *crypto.Secret, provider, model string) (ai.Provider, error) {
 	k := s.keys[provider]
 	if k == nil {
@@ -93,28 +106,62 @@ func (s *aiSetup) roleClient(secret *crypto.Secret, role string) (ai.Provider, e
 	return s.client(secret, p, m)
 }
 
-// resolveProviders returns the provider for import/categorisation work and
-// the one for the Queries page.
-func resolveProviders(db *store.DB, secret *crypto.Secret, log *slog.Logger) (cat, queries ai.Provider) {
+// docsClient is the model PDF imports use: the one chosen for them, or else
+// the categorisation model when it reads PDFs. Nil when there's neither.
+func (s *aiSetup) docsClient(secret *crypto.Secret) (ai.Provider, error) {
+	if p := s.models[modelRoleDocuments+"_provider"]; p != "" && s.keys[p] != nil {
+		return s.client(secret, p, s.models[modelRoleDocuments])
+	}
+	p, m := s.forRole(modelRoleCategorisation)
+	c, err := s.client(secret, p, m)
+	if err != nil || c == nil {
+		return nil, err
+	}
+	if m = ai.EffectiveModel(c); m == "" {
+		m = ai.DefaultModel(p)
+	}
+	if !ai.SupportsPDF(p, m) {
+		return nil, nil
+	}
+	return c, nil
+}
+
+// aiClients are the models in use: for categorising imports, for the
+// Queries page and for reading PDF statements.
+type aiClients struct {
+	cat, queries, docs ai.Provider
+}
+
+// resolveProviders returns the provider for import/categorisation work, the
+// one for the Queries page and the one for PDF imports.
+func resolveProviders(db *store.DB, secret *crypto.Secret, log *slog.Logger) aiClients {
 	if os.Getenv("GLOWWORM_AI_MOCK") == "1" {
 		log.Info("using mock AI provider (GLOWWORM_AI_MOCK=1)")
-		return &ai.Mock{}, &ai.Mock{}
+		return aiClients{&ai.Mock{}, &ai.Mock{}, &ai.Mock{}}
 	}
 	s, err := loadAISetup(&repos.AIConfig{DB: db})
 	if err != nil {
-		return nil, nil
+		return aiClients{}
 	}
-	cat, err = s.roleClient(secret, modelRoleCategorisation)
-	if err != nil {
+	return s.clients(secret, log)
+}
+
+func (s *aiSetup) clients(secret *crypto.Secret, log *slog.Logger) aiClients {
+	var out aiClients
+	var err error
+	if out.cat, err = s.roleClient(secret, modelRoleCategorisation); err != nil {
 		log.Error("ai provider", "role", modelRoleCategorisation, "err", err)
-		cat = nil
+		out.cat = nil
 	}
-	queries, err = s.roleClient(secret, modelRoleQueries)
-	if err != nil {
+	if out.queries, err = s.roleClient(secret, modelRoleQueries); err != nil {
 		log.Error("ai provider", "role", modelRoleQueries, "err", err)
-		queries = nil
+		out.queries = nil
 	}
-	return cat, queries
+	if out.docs, err = s.docsClient(secret); err != nil {
+		log.Error("ai provider", "role", modelRoleDocuments, "err", err)
+		out.docs = nil
+	}
+	return out
 }
 
 func decodeKey(secret *crypto.Secret, cipher string) string {
@@ -272,9 +319,7 @@ func (a *App) apiAISet(w http.ResponseWriter, r *http.Request) error {
 	}); err != nil {
 		return err
 	}
-	cat, _ := after.roleClient(a.Secret, modelRoleCategorisation)
-	queries, _ := after.roleClient(a.Secret, modelRoleQueries)
-	a.setProviders(cat, queries)
+	a.setProviders(after.clients(a.Secret, a.Log))
 	writeJSON(w, map[string]any{"ok": true, "providers": after.views(), "models": after.models})
 	return nil
 }

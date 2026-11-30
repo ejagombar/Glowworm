@@ -110,6 +110,15 @@ func turnsFor(req *StructuredRequest, feedback string) (string, []ChatMessage) {
 
 func capabilityPromptInstructions(capability string) string {
 	switch capability {
+	case "statement_extraction":
+		return `Read the attached bank or credit card statement (a PDF) and list every transaction in it.
+- One entry per transaction actually on the statement, in the order shown. Leave out summary lines: opening and closing balances, totals, subtotals, brought/carried forward lines, minimum payment notices, interest rate tables, and pending or upcoming transactions.
+- date: when the transaction happened, as YYYY-MM-DD. If the statement shows only day and month, take the year from the statement period (a December line on a January statement is the earlier year).
+- description: the payee or transaction details as printed, on one line. Join a description split over lines; leave out card numbers, FX rate notes and repeated labels like "Purchase" or "Card payment".
+- amount: a decimal string from the account holder's side: money leaving the account (purchases, payments out, fees, interest charged, cash withdrawals) is negative; money coming in (salary, refunds, payments into it) is positive. On a credit card statement purchases and fees are negative and payments to the card and refunds are positive, whatever signs or CR/DR markers the statement uses.
+- original_amount and original_currency: only for a transaction made in another currency, the amount (positive, as a decimal string) and ISO currency code it was made in, e.g. "9.50" and "EUR"; otherwise "".
+- statement: the institution, the statement's ISO currency, its period as YYYY-MM-DD, and its opening and closing balances from the same side as the amounts (for a credit card an amount owed is negative, so £104.05 owed is "-104.05"). Use null for a balance the statement doesn't show.
+Schema: {statement: {institution, currency, period_start, period_end, opening_balance, closing_balance}, transactions: [[date, description, amount, original_amount, original_currency]]}. Each transaction is an array in that order.`
 	case "categorisation":
 		return `Categorise bank-statement transactions for one person. For each one, first work out who was paid and what for, as the person reading their own statement would, then pick the best of allowed_categories (use the names exactly).
 Working out the payee:

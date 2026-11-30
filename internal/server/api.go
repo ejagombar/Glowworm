@@ -196,6 +196,7 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/imports/{id}", j(a.apiImportGet))
 	mux.HandleFunc("POST /api/v1/imports/{id}/schema", j(a.apiImportApplySchema))
 	mux.HandleFunc("POST /api/v1/imports/preview-date", j(a.apiImportPreviewDate))
+	mux.HandleFunc("GET /api/v1/imports/{id}/pdf/stream", a.apiImportPDFStream)
 	mux.HandleFunc("GET /api/v1/imports/{id}/categorise/stream", a.apiImportCategoriseStream)
 	mux.HandleFunc("GET /api/v1/imports/{id}/categorise/ai/stream", a.apiImportCategoriseAIStream)
 	mux.HandleFunc("GET /api/v1/imports/{id}/review", j(a.apiImportReview))
@@ -617,21 +618,46 @@ func (a *App) apiImportUpload(w http.ResponseWriter, r *http.Request) error {
 		}
 		return nil
 	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
+	var files []imports.NamedFile
+	if r.MultipartForm != nil {
+		for _, fh := range r.MultipartForm.File["file"] {
+			f, err := fh.Open()
+			if err != nil {
+				return err
+			}
+			data, err := io.ReadAll(f)
+			_ = f.Close()
+			if err != nil {
+				return err
+			}
+			files = append(files, imports.NamedFile{Name: fh.Filename, Data: data})
+		}
+	}
+	if len(files) == 0 {
 		apiError(w, http.StatusBadRequest, "validation_failed", "No file provided")
 		return nil
-	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(file)
-	if err != nil {
-		return err
 	}
 	var accountID *string
 	if v := r.FormValue("account_id"); v != "" {
 		accountID = &v
 	}
-	batch, err := a.Imports.Upload(header.Filename, data, accountID)
+	// PDFs are read by the AI, one or several to an import (UploadPDFs);
+	// other files go one at a time.
+	allPDF := true
+	for _, f := range files {
+		allPDF = allPDF && importer.Sniff(f.Name, f.Data) == importer.KindPDF
+	}
+	var batch *imports.Batch
+	var err error
+	switch {
+	case allPDF:
+		batch, err = a.Imports.UploadPDFs(files, accountID)
+	case len(files) > 1:
+		apiError(w, http.StatusBadRequest, "validation_failed", "Only PDFs can be imported several at once. Import other files one at a time.")
+		return nil
+	default:
+		batch, err = a.Imports.Upload(files[0].Name, files[0].Data, accountID)
+	}
 	if errors.Is(err, imports.ErrDuplicateFile) {
 		apiError(w, http.StatusConflict, "duplicate_file", "This exact file was already imported.")
 		return nil

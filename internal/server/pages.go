@@ -1041,6 +1041,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) error {
 		AIProviders    []aiProviderView
 		AIQueriesModel string // "provider:model", or "" for the default
 		AICatModel     string
+		AIDocModel     string
 		SetupDone      bool
 		Passkeys       *passkeySettings
 		About          aboutView
@@ -1048,6 +1049,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) error {
 		viewBase: base, Categories: cats, Accounts: cards, Archives: archives, About: a.about(),
 		AIProviders: aiSet.views(), SetupDone: s.SetupCompleted,
 		AIQueriesModel: aiSet.pickerValue(modelRoleQueries), AICatModel: aiSet.pickerValue(modelRoleCategorisation),
+		AIDocModel: aiSet.docPickerValue(),
 	}
 	if a.Cfg.AuthMode == "password" {
 		if data.Passkeys, err = a.passkeySettings(r); err != nil {

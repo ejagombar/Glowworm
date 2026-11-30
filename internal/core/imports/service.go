@@ -12,6 +12,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/ejagombar/Glowworm/internal/ai"
 	"github.com/ejagombar/Glowworm/internal/core"
@@ -31,10 +32,14 @@ type Service struct {
 	Audit       *audit.Writer
 	Cat         *categoriser.Service
 	Provider    ai.Provider
+	DocProvider ai.Provider // reads PDF statements; nil when no model that reads PDFs is set up
 	DisplayCC   string
 	FX          fx.Source // daily rates for foreign-currency rows; nil = manual rates only
 	AfterCommit func(batchID string)
 	Log         *slog.Logger
+
+	pdfMu      sync.Mutex
+	pdfRunning map[string]chan struct{} // PDF imports being read, closed when done
 }
 
 type ValidationError struct{ Message string }
@@ -67,6 +72,11 @@ type Detection struct {
 	Sample        [][]string           `json:"sample,omitempty"`
 	Amount        importer.AmountSpec  `json:"amount,omitempty"`
 	FXRates       map[string]float64   `json:"fx_rates,omitempty"`
+	// A PDF import: the PDFs' names, how reading each went, and the rows
+	// read from them (a header row first), which stand in for the file.
+	Files      []string       `json:"files,omitempty"`
+	Statements []PDFStatement `json:"statements,omitempty"`
+	Extracted  [][]string     `json:"extracted,omitempty"`
 	// TargetCurrency is the account's currency; ForeignCurrencies are the
 	// other currencies found in the file (they need a rate).
 	TargetCurrency    string   `json:"target_currency,omitempty"`
@@ -245,6 +255,8 @@ func (s *Service) applyMapping(batchID string, m *importer.Mapping, data []byte,
 		table, _, err = importer.ReadCSV(data)
 	case importer.KindQIF, importer.KindOFX:
 		table, err = importer.StructuredTable(kind, data)
+	case importer.KindPDF:
+		table, err = pdfTable(det)
 	default:
 		return nil, &ValidationError{Message: "Mapping doesn't apply to this file type"}
 	}
