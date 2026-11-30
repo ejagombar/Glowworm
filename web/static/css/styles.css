@@ -2272,6 +2272,9 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
   #view-queries.active { min-height: 0; }
   /* With the keyboard up it covers the home indicator's strip. */
   html.kb-fit .content:has(#view-queries.active) { padding-bottom: 8px; }
+  /* An external keyboard: only iOS's bar (arrows and Done) covers the
+     bottom, over the home indicator's strip (app.js, kb-bar). */
+  html.kb-fit.kb-bar .content:has(#view-queries.active) { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
   .toast { bottom: calc(16px + env(safe-area-inset-bottom)); }
 
   /* The filters right below say the same; the heading keeps its button. */

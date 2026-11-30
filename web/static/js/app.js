@@ -20,7 +20,7 @@ function initTheme() {
 
 let toastTimer;
 // A message that reports a failure gets the alert icon, not a tick.
-const FAILURE_RE = /^(could ?n[o']t|can['’]?t|cannot|failed|not |no longer|nothing |too many|invalid|something went wrong)|\b(required|is incorrect|must be|doesn't exist|out of date|isn't answering|was changed somewhere else)\b/i;
+const FAILURE_RE = /^(could ?n[o']t|can['’]?t|cannot|failed|not |no longer|nothing |too many|invalid|something went wrong)|\b(required|is incorrect|must be|doesn't exist|out of date|isn't answering|was changed somewhere else|failed)\b/i;
 function toast(msg, kind) {
   const el = document.getElementById("toast");
   if (!el) return;
@@ -2086,12 +2086,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const KB_KEY = "glowworm-kb";
     let raf = 0, lastH = -1, lastTop = -1;
     let guess = 0, guessFrom = 0, guessUntil = 0; // height held until the keyboard arrives
+    // With an external keyboard iOS shows no keyboard, only its bar of
+    // arrows and Done along the bottom, and the visible part of the page
+    // doesn't shrink for it. So when the field has focus on iOS and nothing
+    // has shrunk the view, html.kb-bar leaves room for that bar (styles.css).
+    const ios = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const fit = () => {
       let h = vv.height;
       if (guess) {
-        if (performance.now() > guessUntil || h < guessFrom - 120) guess = 0;
-        else h = Math.min(h, guess);
+        if (h < guessFrom - 120) guess = 0;
+        else if (performance.now() > guessUntil) {
+          // The keyboard never came: an external one. Next time, don't
+          // shorten the page for it.
+          guess = 0;
+          try { localStorage.setItem(KB_KEY, JSON.stringify({ screen: window.innerHeight, external: true })); } catch (e) {}
+        } else h = Math.min(h, guess);
       }
+      root.classList.toggle("kb-bar", ios && !guess && window.innerHeight - h < 30);
       const top = vv.offsetTop;
       if (h === lastH && top === lastTop) return;
       const atEnd = list && list.scrollHeight - list.scrollTop - list.clientHeight < 40;
@@ -2113,7 +2124,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const stop = () => {
       cancelAnimationFrame(raf);
       raf = 0; guess = 0; lastH = lastTop = -1;
-      root.classList.remove("kb-fit");
+      root.classList.remove("kb-fit", "kb-bar");
       root.style.removeProperty("--app-h");
       root.style.removeProperty("--app-top");
     };
@@ -2127,12 +2138,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (e.target.closest("button") || !e.cancelable) return;
       if (Math.abs(e.changedTouches[0].clientY - downY) > 10) return; // a drag
       e.preventDefault(); // we focus it ourselves, once it's out of the keyboard's way
-      let left = 0;
+      let left = 0, external = false;
       try {
         const saved = JSON.parse(localStorage.getItem(KB_KEY) || "null");
-        if (saved && saved.screen === window.innerHeight) left = saved.h;
+        if (saved && saved.screen === window.innerHeight) { left = saved.h; external = !!saved.external; }
       } catch (err) {}
-      guess = left || Math.round(window.innerHeight * 0.45);
+      guess = external ? 0 : left || Math.round(window.innerHeight * 0.45);
       guessFrom = vv.height;
       guessUntil = performance.now() + 1000;
       start();
@@ -2958,8 +2969,15 @@ const ACCOUNT_BANK_FIELDS = { account_number: "accNumber", sort_code: "accSortCo
 // form that didn't load can't blank them.
 let accountLoaded = null;
 
+// A credit card's opening balance is entered as what was owed, the way its
+// balances are, and stored as a negative.
+const accountIsCredit = () => document.getElementById("accType").value === "credit";
+function syncOpeningLabel() {
+  document.getElementById("accOpeningLabel").textContent = accountIsCredit() ? "Owed at opening" : "Opening balance";
+}
+
 function accountPayload() {
-  const opening = parseFloat(document.getElementById("accOpening").value);
+  const opening = parseFloat(document.getElementById("accOpening").value) * (accountIsCredit() ? -1 : 1);
   const body = {
     name: document.getElementById("accTitle").value.trim(),
     type: document.getElementById("accType").value,
@@ -3203,7 +3221,8 @@ function openAccountForm(id) {
       if (form.dataset.accountId !== id) return;
       document.getElementById("accTitle").value = a.name || "";
       document.getElementById("accType").value = a.type || "debit";
-      document.getElementById("accOpening").value = a.opening_balance_minor != null ? (a.opening_balance_minor / 100).toFixed(2) : "";
+      document.getElementById("accOpening").value = a.opening_balance_minor != null ? ((a.type === "credit" ? -1 : 1) * a.opening_balance_minor / 100).toFixed(2) : "";
+      syncOpeningLabel();
       document.getElementById("accOpeningDate").value = a.opening_balance_date || "";
       accountLoaded = {};
       Object.entries(ACCOUNT_BANK_FIELDS).forEach(([key, el]) => {
@@ -3215,6 +3234,7 @@ function openAccountForm(id) {
     document.getElementById("accType").value = "debit";
     restoreAccountDraft();
   }
+  syncOpeningLabel();
   modal.hidden = false;
   modal.scrollTop = 0;
   // Only a new account starts in the Name box, and not on a touch screen,
@@ -3411,6 +3431,7 @@ document.addEventListener("DOMContentLoaded", () => {
     card.addEventListener("click", () => openAccountForm(card.dataset.accountForm)));
   document.getElementById("accSaveBtn")?.addEventListener("click", (e) => { e.preventDefault(); saveAccount(); });
   document.getElementById("accCancelBtn")?.addEventListener("click", () => closeModal("accountModal"));
+  document.getElementById("accType")?.addEventListener("change", syncOpeningLabel);
   document.querySelectorAll("[data-action='close-account']").forEach((b) => b.addEventListener("click", () => closeModal("accountModal")));
   // The new-transaction modal is wired in the boot handler (guarded by
   // #newTxBtn). An unguarded copy here threw on pages without it and killed
@@ -4650,7 +4671,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const fail = (msg) => {
         clearInterval(tick);
         panel.querySelector(".ai-progress-head").innerHTML = `<strong>AI detection failed</strong>`;
-        toast(msg || "AI detection failed");
+        toast(msg || "AI detection failed", "error");
         setTimeout(() => panel.remove(), 1200);
         const btn = document.getElementById("mapAI");
         if (btn) btn.disabled = false;
