@@ -906,6 +906,7 @@ function closeModal(id) {
   const m = document.getElementById(id);
   if (!m) return;
   const wasOpen = !m.hidden;
+  if (wasOpen && id === "accountModal") keepAccountDraft();
   m.hidden = true;
   // A balance recorded from the account pop-up shows on the page behind.
   if (wasOpen && m.dataset.changed) { delete m.dataset.changed; location.reload(); }
@@ -2973,19 +2974,149 @@ function accountPayload() {
   return body;
 }
 
-// A date box wrapped in .date-field shows "Select date" while it's empty.
-// Setting .value from code fires no event, so callers sync it themselves.
-function syncDateField(input) {
-  const wrap = input && input.closest("[data-date-field]");
-  if (wrap) wrap.classList.toggle("is-empty", !input.value);
+// Every date box on the site is drawn the same way: a dd/mm/yyyy text box
+// with a calendar button that opens the browser's date picker. The browsers'
+// own date boxes differ (Safari's shows nothing when empty, Backspace in
+// Chrome blanks the whole value) and can't be restyled consistently, so the
+// real <input type="date"> stays in the page, hidden, and keeps the ISO
+// value that code reads and sets: setting its .value updates the text, and
+// typing a full date sets it and fires input and change on it. On a touch
+// screen the hidden box covers the field, so a tap opens the phone's picker.
+const nativeInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+const isoToDMY = (iso) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+};
+// "15/03/2025", "15/3/2025" and "15-03-2025" read as 2025-03-15; anything
+// that isn't a real day reads as "".
+function dmyToISO(text) {
+  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(String(text).trim());
+  if (!m) return "";
+  const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return "";
+  return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
-document.addEventListener("input", (e) => { if (e.target.type === "date") syncDateField(e.target); });
-document.addEventListener("change", (e) => { if (e.target.type === "date") syncDateField(e.target); });
+// Typing digits fills in the slashes: "1503" becomes "15/03/".
+function dateTyping(v) {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  v = v.replace(/[^\d/]/g, "").replace(/\/{2,}/g, "/");
+  if (/^\d{3,8}$/.test(v)) return [v.slice(0, 2), v.slice(2, 4), v.slice(4)].filter(Boolean).join("/") + (v.length === 4 ? "/" : "");
+  if (/^\d{2}$/.test(v) || /^\d{1,2}\/\d{2}$/.test(v)) return v + "/";
+  return v.slice(0, 10);
+}
+function enhanceDateInput(input) {
+  if (input.dataset.dateBox) return;
+  input.dataset.dateBox = "1";
+  const wrap = document.createElement("span");
+  wrap.className = "date-box";
+  const text = document.createElement("input");
+  text.type = "text";
+  text.className = `${input.className} date-box-text`.trim();
+  text.inputMode = "numeric";
+  text.autocomplete = "off";
+  text.placeholder = "dd/mm/yyyy";
+  text.maxLength = 10;
+  const label = input.getAttribute("aria-label");
+  if (label) text.setAttribute("aria-label", label);
+  if (input.required) { text.required = true; input.required = false; }
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "date-box-btn";
+  btn.tabIndex = -1;
+  btn.setAttribute("aria-label", "Choose a date");
+  btn.innerHTML = '<svg class="icon"><use href="#i-calendar"/></svg>';
+  input.replaceWith(wrap);
+  wrap.append(text, input, btn);
+  input.className = "date-box-native";
+  input.tabIndex = -1;
+  input.setAttribute("aria-hidden", "true");
+  const show = () => {
+    text.value = isoToDMY(nativeInputValue.get.call(input));
+    wrap.classList.remove("invalid");
+  };
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get: () => nativeInputValue.get.call(input),
+    set: (v) => { nativeInputValue.set.call(input, v); show(); },
+  });
+  show();
+  // done: the user has left the box, so a date that isn't one is marked.
+  const commit = (done) => {
+    const iso = dmyToISO(text.value);
+    const ok = !!iso && (!input.min || iso >= input.min) && (!input.max || iso <= input.max);
+    if (done) wrap.classList.toggle("invalid", text.value.trim() !== "" && !ok);
+    else if (ok) wrap.classList.remove("invalid");
+    const next = ok ? iso : "";
+    if (next === nativeInputValue.get.call(input)) return;
+    nativeInputValue.set.call(input, next);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  text.addEventListener("input", (e) => {
+    const atEnd = text.selectionStart === text.value.length;
+    if (atEnd && !String(e.inputType || "").startsWith("delete")) text.value = dateTyping(text.value);
+    commit(false);
+  });
+  text.addEventListener("blur", () => {
+    commit(true);
+    if (nativeInputValue.get.call(input)) show();
+  });
+  text.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") commit(true);
+  });
+  // A date picked in the browser's picker. (While the text box has focus
+  // the events are commit's own, and the text is what the user typed.)
+  const picked = () => { if (document.activeElement !== text) show(); };
+  input.addEventListener("change", picked);
+  input.addEventListener("input", picked);
+  btn.addEventListener("click", () => {
+    try { input.showPicker(); } catch (err) { input.focus(); input.click(); }
+  });
+}
+const enhanceDateInputs = (root) => root.querySelectorAll?.('input[type="date"]').forEach(enhanceDateInput);
+document.addEventListener("DOMContentLoaded", () => {
+  enhanceDateInputs(document);
+  // Date boxes drawn later, such as the transaction editor's.
+  new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((n) => {
+    if (n.nodeType !== 1) return;
+    if (n.matches('input[type="date"]')) enhanceDateInput(n);
+    else enhanceDateInputs(n);
+  }))).observe(document.body, { childList: true, subtree: true });
+});
+
+// A new account's details survive the pop-up closing (Escape, Cancel, a
+// click outside) until the page is left: Add account brings them back.
+// They're only kept in memory.
+let accountDraft = null;
+const ACCOUNT_DRAFT_FIELDS = ["accTitle", "accType", "accOpening", "accOpeningDate"];
+function keepAccountDraft() {
+  const form = document.getElementById("accountForm");
+  if (!form || form.dataset.accountId || form.dataset.saved) return;
+  const fields = [...ACCOUNT_DRAFT_FIELDS, ...Object.values(ACCOUNT_BANK_FIELDS)];
+  const draft = {};
+  fields.forEach((x) => (draft[x] = document.getElementById(x).value));
+  // A date half typed in isn't a value yet, so keep what the box shows.
+  draft.dateText = document.getElementById("accOpeningDate").parentNode.querySelector(".date-box-text")?.value || "";
+  const touched = fields.some((x) => x !== "accType" && draft[x].trim() !== "") || draft.accType !== "debit" || draft.dateText.trim() !== "";
+  accountDraft = touched ? draft : null;
+}
+function restoreAccountDraft() {
+  if (!accountDraft) return;
+  Object.entries(accountDraft).forEach(([x, v]) => {
+    const el = document.getElementById(x);
+    if (el) el.value = v;
+  });
+  const text = document.getElementById("accOpeningDate").parentNode.querySelector(".date-box-text");
+  if (text && !accountDraft.accOpeningDate) text.value = accountDraft.dateText;
+}
 
 function openAccountForm(id) {
   const modal = document.getElementById("accountModal");
   const form = document.getElementById("accountForm");
   form.dataset.accountId = id || "";
+  delete form.dataset.saved;
   delete modal.dataset.changed;
   document.getElementById("accSaveBtn").textContent = id ? "Save changes" : "Add account";
   document.getElementById("accountModalTitle").textContent = id ? "Account settings" : "Add account";
@@ -2993,7 +3124,6 @@ function openAccountForm(id) {
   document.getElementById("accDangerZone").hidden = !id;
   accountLoaded = null;
   ["accTitle", "accOpening", "accOpeningDate", ...Object.values(ACCOUNT_BANK_FIELDS)].forEach((x) => (document.getElementById(x).value = ""));
-  syncDateField(document.getElementById("accOpeningDate"));
   if (id) {
     fetch(`/api/v1/accounts/${id}`).then((r) => jsonOk(r)).then((a) => {
       if (form.dataset.accountId !== id) return;
@@ -3001,7 +3131,6 @@ function openAccountForm(id) {
       document.getElementById("accType").value = a.type || "debit";
       document.getElementById("accOpening").value = a.opening_balance_minor != null ? (a.opening_balance_minor / 100).toFixed(2) : "";
       document.getElementById("accOpeningDate").value = a.opening_balance_date || "";
-      syncDateField(document.getElementById("accOpeningDate"));
       accountLoaded = {};
       Object.entries(ACCOUNT_BANK_FIELDS).forEach(([key, el]) => {
         accountLoaded[key] = a[key] || "";
@@ -3010,6 +3139,7 @@ function openAccountForm(id) {
     }).catch((e) => toast(e.message || "Could not load account"));
   } else {
     document.getElementById("accType").value = "debit";
+    restoreAccountDraft();
   }
   modal.hidden = false;
   modal.scrollTop = 0;
@@ -3160,6 +3290,8 @@ function saveAccount() {
     return r.json();
   }).then((acct) => {
     if (!acct) return;
+    document.getElementById("accountForm").dataset.saved = "1";
+    accountDraft = null;
     closeModal("accountModal");
     toast("Account saved");
     location.reload();
