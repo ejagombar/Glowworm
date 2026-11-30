@@ -195,7 +195,6 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/imports", j(a.apiImportUpload))
 	mux.HandleFunc("GET /api/v1/imports/{id}", j(a.apiImportGet))
 	mux.HandleFunc("POST /api/v1/imports/{id}/schema", j(a.apiImportApplySchema))
-	mux.HandleFunc("POST /api/v1/imports/{id}/schema/ai-detect", j(a.apiImportAIDetect))
 	mux.HandleFunc("POST /api/v1/imports/preview-date", j(a.apiImportPreviewDate))
 	mux.HandleFunc("GET /api/v1/imports/{id}/categorise/stream", a.apiImportCategoriseStream)
 	mux.HandleFunc("GET /api/v1/imports/{id}/categorise/ai/stream", a.apiImportCategoriseAIStream)

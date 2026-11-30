@@ -42,27 +42,6 @@ func (a *App) apiImportPreviewDate(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func (a *App) apiImportAIDetect(w http.ResponseWriter, r *http.Request) error {
-	batchID := r.PathValue("id")
-	batch, err := a.Imports.Get(batchID)
-	if err != nil {
-		return err
-	}
-	data, err := a.importFileBytes(batchID)
-	if err != nil {
-		return err
-	}
-	b, err := a.Imports.AIDetect(batchID, data, batch.Filename)
-	if err != nil {
-		if serviceError(w, err) {
-			return nil
-		}
-		return err
-	}
-	writeJSON(w, b)
-	return nil
-}
-
 func (a *App) apiImportCategoriseStream(w http.ResponseWriter, r *http.Request) {
 	a.streamCategorise(w, r, a.Imports.Categorise)
 }

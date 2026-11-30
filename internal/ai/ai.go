@@ -86,8 +86,6 @@ func turnsFor(req *StructuredRequest, feedback string) (string, []ChatMessage) {
 
 func capabilityPromptInstructions(capability string) string {
 	switch capability {
-	case "schema_detection":
-		return "Detect the statement's column mapping. Pick roles only from: date, description, amount, amount_in, amount_out, currency, balance, type_hint, memo, source, destination, original_amount, original_currency, ignore. Use original_amount/original_currency only for a second amount in the currency actually paid (e.g. \"Local amount\"). Say how money out is shown in \"amount\": {\"sign\": \"inverted\"} when a single amount column shows purchases as positive (common on credit cards), or {\"direction_column\": \"<column>\", \"out_values\": [\"DR\"]} when an always-positive amount has a separate debit/credit column; omit it for ordinary signed amounts. Provide date_format as a Go reference layout (e.g. 02/01/2006) that parses the sample dates, decimal_separator, negatives convention (signed|paren|dr_cr), has_header, delimiter for CSV, bank_hint, a short proposed_name, and a confidence between 0 and 1. Schema: {kind: csv|xlsx|ofx|qif|pdf, has_header: bool, delimiter: string, columns: [{source, role, date_format, decimal_separator}], amount: {sign, direction_column, out_values}, bank_hint, proposed_name, confidence}."
 	case "categorisation":
 		return `Categorise bank-statement transactions for one person. For each one, first work out who was paid and what for, as the person reading their own statement would, then pick the best of allowed_categories (use the names exactly).
 Working out the payee:

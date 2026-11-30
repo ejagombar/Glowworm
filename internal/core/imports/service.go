@@ -65,7 +65,6 @@ type Detection struct {
 	Confidence    float64              `json:"confidence"`
 	MatchedSchema string               `json:"matched_schema,omitempty"`
 	Sample        [][]string           `json:"sample,omitempty"`
-	AIProposed    bool                 `json:"ai_proposed,omitempty"`
 	Amount        importer.AmountSpec  `json:"amount,omitempty"`
 	FXRates       map[string]float64   `json:"fx_rates,omitempty"`
 	// TargetCurrency is the account's currency; ForeignCurrencies are the
@@ -217,78 +216,6 @@ func (s *Service) applySavedSchema(batchID string, m *importer.Mapping, schema *
 	return s.applyMapping(batchID, m, data, &schema.ID, det)
 }
 
-func (s *Service) AIDetect(batchID string, data []byte, filename string) (*Batch, error) {
-	if s.Provider == nil {
-		return nil, &ValidationError{Message: "AI provider is not configured"}
-	}
-	batch, err := s.getBatch(batchID)
-	if err != nil {
-		return nil, err
-	}
-	if batch.Status != "awaiting_schema" {
-		return nil, &ValidationError{Message: "This import is past the mapping step"}
-	}
-	kind := importer.Kind(batch.Mime)
-	var table [][]string
-	switch kind {
-	case importer.KindCSV:
-		table, _, err = importer.ReadCSV(data)
-	case importer.KindXLSX:
-		_, table, err = importer.ReadXLSX(data, "")
-	case importer.KindQIF, importer.KindOFX:
-		table, err = importer.StructuredTable(kind, data)
-	default:
-		return nil, &ValidationError{Message: "AI mapping isn't supported for this file type"}
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(table) < 2 {
-		return nil, &ValidationError{Message: "Not enough rows to detect a schema"}
-	}
-	m, err := s.detectWithAI(kind, table)
-	if err != nil {
-		return nil, &ValidationError{Message: "AI detection failed: " + err.Error()}
-	}
-	det := &Detection{Kind: string(kind)}
-	if batch.Detection != nil {
-		_ = json.Unmarshal([]byte(*batch.Detection), det)
-	}
-	byName := map[string]importer.ColumnMap{}
-	for _, c := range m.Columns {
-		byName[c.Source] = c
-	}
-	det.Columns = make([]importer.ColumnMap, 0, len(table[0]))
-	for _, h := range table[0] {
-		h = strings.TrimSpace(h)
-		c, ok := byName[h]
-		if !ok {
-			c = importer.ColumnMap{Source: h, Role: importer.RoleIgnore}
-		}
-		det.Columns = append(det.Columns, c)
-	}
-	det.HasHeader = m.HasHeader
-	if m.Delimiter != "" {
-		det.Delimiter = m.Delimiter
-	}
-	det.DateFormat = mappingDateFormat(m)
-	det.BankHint = m.BankHint
-	det.ProposedName = m.ProposedName
-	det.Confidence = m.Confidence
-	det.Amount = m.Amount
-	det.MatchedSchema = ""
-	det.Sample = sampleTable(table, detectionSampleLines+1)
-	det.AIProposed = true
-	s.auditSchemaDetected(batchID, filename, det)
-	if err := s.markAwaitingSchema(batchID, det); err != nil {
-		return nil, err
-	}
-	if _, err := s.DB.Exec(`UPDATE import_batches SET parse_error = NULL WHERE id = ?`, batchID); err != nil {
-		return nil, err
-	}
-	return s.Get(batchID)
-}
-
 func mappingDateFormat(m *importer.Mapping) string {
 	if m.DateFormat != "" {
 		return m.DateFormat
@@ -299,60 +226,6 @@ func mappingDateFormat(m *importer.Mapping) string {
 		}
 	}
 	return ""
-}
-
-func (s *Service) detectWithAI(kind importer.Kind, table [][]string) (*importer.Mapping, error) {
-	headers := table[0]
-	sample := table[1:]
-	if len(sample) > detectionSampleLines {
-		sample = sample[:detectionSampleLines]
-	}
-	resp, _, err := s.Provider.CompleteStructured(&ai.StructuredRequest{
-		Capability: "schema_detection",
-		PromptJSON: map[string]any{
-			"format":      string(kind),
-			"columns":     headers,
-			"sample_rows": sample,
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	var m importer.Mapping
-	if err := json.Unmarshal([]byte(resp), &m); err != nil {
-		return nil, err
-	}
-	if err := validateMapping(&m, headers, sample); err != nil {
-		return nil, err
-	}
-	return &m, nil
-}
-
-func validateMapping(m *importer.Mapping, headers []string, sample [][]string) error {
-	hasDate, hasAmount := false, false
-	known := map[string]bool{}
-	for _, h := range headers {
-		known[strings.TrimSpace(h)] = true
-	}
-	for _, c := range m.Columns {
-		if !known[c.Source] {
-			return fmt.Errorf("column %q is not in the file", c.Source)
-		}
-		switch c.Role {
-		case importer.RoleDate:
-			hasDate = true
-		case importer.RoleAmount, importer.RoleAmountIn, importer.RoleAmountOut:
-			hasAmount = true
-		case importer.RoleDesc, importer.RoleCurrency, importer.RoleBalance,
-			importer.RoleTypeHint, importer.RoleMemo, importer.RoleSource, importer.RoleDestination, importer.RoleIgnore:
-		default:
-			return fmt.Errorf("unknown role %q", c.Role)
-		}
-	}
-	if !hasDate || !hasAmount {
-		return fmt.Errorf("mapping needs a date column and an amount column")
-	}
-	return nil
 }
 
 func (s *Service) applyMapping(batchID string, m *importer.Mapping, data []byte, schemaID *string, det *Detection) (*Batch, error) {
@@ -719,7 +592,6 @@ func (s *Service) ApplySchemaPublic(batchID string, m *importer.Mapping, data []
 	det.DateFormat = mappingDateFormat(m)
 	det.Amount, det.FXRates = m.Amount, m.FXRates
 	det.MatchedSchema = ""
-	det.AIProposed = false
 	return s.applyMapping(batchID, m, data, nil, det)
 }
 
@@ -728,22 +600,6 @@ func sampleTable(table [][]string, n int) [][]string {
 		return table[:n]
 	}
 	return table
-}
-
-func (s *Service) auditSchemaDetected(batchID, filename string, det *Detection) {
-	err := s.DB.WithTx(func(tx *sql.Tx) error {
-		_, err := s.Audit.Write(tx, audit.Input{
-			Actor: core.ActorAI, Action: "import.schema_detected",
-			EntityType: "import_batch", EntityID: batchID,
-			Title: fmt.Sprintf("Detected schema %s", det.ProposedName),
-			Sub:   fmt.Sprintf("%s · %.0f%% confidence · %d columns", filename, det.Confidence*100, len(det.Columns)),
-			After: map[string]any{"kind": det.Kind, "columns": det.Columns, "confidence": det.Confidence},
-		})
-		return err
-	})
-	if err != nil {
-		return
-	}
 }
 
 func (s *Service) matchSavedSchema(kind importer.Kind, table [][]string) (*importer.Mapping, *core.ImportSchema) {

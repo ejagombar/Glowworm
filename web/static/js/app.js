@@ -4341,10 +4341,9 @@ document.addEventListener("DOMContentLoaded", () => {
     return [...new Set(sampleBody.map((r) => String(r[i] || "").trim()).filter(Boolean))];
   }
 
-  function mappingFormHTML(sel, headers, changed, target) {
-    const row = (key, label, hint, body) => `<div class="map-field${changed.has(key) ? " mapping-changed" : ""}" data-field="${key}">
-        <div class="map-field-label"><strong>${label}</strong>${hint ? `<span class="muted">${hint}</span>` : ""}
-          ${changed.has(key) ? '<span class="badge badge-transfer">AI changed</span>' : ""}</div>
+  function mappingFormHTML(sel, headers, target) {
+    const row = (key, label, hint, body) => `<div class="map-field" data-field="${key}">
+        <div class="map-field-label"><strong>${label}</strong>${hint ? `<span class="muted">${hint}</span>` : ""}</div>
         <div class="map-field-body">${body}</div>
       </div>`;
     const modes = AMOUNT_MODES.map(([v, label]) => `<label class="map-radio">
@@ -4518,7 +4517,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // back, when set, is where Cancel on the Columns step returns: the review
   // it was opened from.
-  const renderBatch = (b, prev, back) => {
+  const renderBatch = (b, back) => {
     if (b.status === "failed") {
       const why = b.parse_error || "The file could not be read.";
       openFlow(`
@@ -4535,49 +4534,28 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const d = b.detection || {};
-    const aiProposal = !!d.ai_proposed;
     const sheets = (d.sheets || []).map((s) => `<option value="${esc(s)}"${s === d.sheet ? " selected" : ""}>${esc(s)}</option>`).join("");
     const sel = selectionsFrom(d);
-    // An AI proposal highlights the fields it picked differently.
-    const changed = new Set();
-    if (aiProposal && prev) {
-      const before = selectionsFrom(prev);
-      const same = (keys) => keys.every((k) => String(before[k] || "") === String(sel[k] || ""));
-      if (!same(["date"])) changed.add("date");
-      if (!same(["description", "memo"])) changed.add("description");
-      if (!same(["amountMode", "amount", "amountIn", "amountOut", "direction"])) changed.add("amount");
-      if (!same(["currency", "origAmount", "origCurrency"])) changed.add("currency");
-      if (!same(["payee"])) changed.add("payee");
-    }
-    const nChanged = changed.size;
     const target = d.target_currency || (window.__IMPORT_CURRENCY__ || "GBP");
     const sampleHeader = (d.sample && d.sample[0]) || [];
     const sampleBody = (d.sample || []).slice(1, 5);
     const headerHTML = sampleHeader.map((c) => `<th>${esc(c)}</th>`).join("");
     const sample = sampleBody.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("");
     const title = d.matched_schema ? `Columns · saved format “${esc(d.matched_schema)}”`
-      : aiProposal ? "Columns suggested by the AI"
       : `Columns in ${esc(b.filename || "the file")}`;
     const dateSampleFor = (column) => {
       const i = sampleHeader.indexOf(column);
       return i < 0 ? "" : (sampleBody.find((r) => r[i]) || [])[i] || "";
     };
-    const intro = aiProposal && prev
-      ? `<div class="ai-review-banner">${nChanged ? `The AI changed ${nChanged} field${nChanged === 1 ? "" : "s"} (highlighted).` : "The AI agreed with the existing mapping."}</div>`
-      : "";
     openFlow(`
       <div class="panel category-form">
         <h3 class="category-form-title">${title}</h3>
         ${b.parse_error ? `<p class="login-error">${esc(b.parse_error)}</p>` : ""}
-        ${intro}
-        ${mappingFormHTML(sel, sampleHeader, changed, target)}
+        ${mappingFormHTML(sel, sampleHeader, target)}
         ${sheets ? `<div class="field-row"><label>Sheet</label><select class="field select" id="mapSheet">${sheets}</select></div>` : ""}
         <div class="section-head"><h2>Sample Import</h2></div>
         <div style="overflow-x:auto"><table class="tx-table"><thead><tr>${headerHTML}</tr></thead><tbody>${sample}</tbody></table></div>
         <div class="category-form-actions">
-          ${back ? "" : aiProposal
-            ? (prev ? '<button class="btn btn-ghost" id="mapDiscardAI" type="button">Discard AI proposal</button>' : "")
-            : '<button class="btn btn-ghost" id="mapAI" type="button">Ask AI to detect</button>'}
           <span class="spacer"></span>
           <button class="btn btn-ghost" id="mapCancel" type="button">Cancel</button>
           <button class="btn btn-primary" id="mapApply" type="button">Continue</button>
@@ -4593,10 +4571,6 @@ document.addEventListener("DOMContentLoaded", () => {
     setDateSample();
     wireMappingForm(sel, d, sampleHeader, sampleBody, target);
     document.getElementById("mapDate").addEventListener("change", () => { setDateSample(); refreshDatePreview(); });
-    document.getElementById("mapDiscardAI")?.addEventListener("click", () => {
-      renderBatch(Object.assign({}, b, { detection: prev, parse_error: null }), undefined, back);
-      toast("AI proposal discarded");
-    });
 
     const infoPop = document.getElementById("dateInfoPopover");
     infoPop?.addEventListener("click", (e) => {
@@ -4646,49 +4620,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     refreshDatePreview();
 
-    document.getElementById("mapAI")?.addEventListener("click", (e) => {
-      e.currentTarget.disabled = true;
-      const ncols = (d.columns || []).length;
-      const nrows = Math.max(0, (d.sample || []).length - 1);
-      const panel = document.createElement("div");
-      panel.className = "ai-progress panel";
-      panel.innerHTML = `
-        <div class="ai-progress-head"><span class="spinner"></span> Asking the AI to detect your schema</div>
-        <ul class="ai-progress-steps">
-          <li id="aiStep0" class="active">Preparing ${ncols} column${ncols === 1 ? "" : "s"} and ${nrows} sample row${nrows === 1 ? "" : "s"}…</li>
-          <li id="aiStep1">Waiting for the model to respond…</li>
-          <li id="aiStep2">Validating the proposed mapping…</li>
-        </ul>
-        <div class="muted" id="aiElapsed">Elapsed: 0.0s</div>`;
-      flowBox.querySelector(".category-form").appendChild(panel);
-      const t0 = Date.now();
-      const tick = setInterval(() => {
-        const dt = (Date.now() - t0) / 1000;
-        panel.querySelector("#aiElapsed").textContent = `Elapsed: ${dt.toFixed(1)}s`;
-        if (dt > 1.5) panel.querySelector("#aiStep0").classList.remove("active");
-        if (dt > 1.5) panel.querySelector("#aiStep1").classList.add("active");
-      }, 100);
-      const fail = (msg) => {
-        clearInterval(tick);
-        panel.querySelector(".ai-progress-head").innerHTML = `<strong>AI detection failed</strong>`;
-        toast(msg || "AI detection failed", "error");
-        setTimeout(() => panel.remove(), 1200);
-        const btn = document.getElementById("mapAI");
-        if (btn) btn.disabled = false;
-      };
-      fetch(`/api/v1/imports/${b.id}/schema/ai-detect`, {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrfToken() },
-      }).then(async (r) => {
-        panel.querySelector("#aiStep1").classList.remove("active");
-        panel.querySelector("#aiStep2").classList.add("active");
-        const nb = await r.json().catch(() => ({}));
-        if (!r.ok) { fail(errMessage(nb, r.status)); return; }
-        clearInterval(tick);
-        panel.querySelector(".ai-progress-head").innerHTML = `<strong>Got a proposal · loading it for your review…</strong>`;
-        setTimeout(() => renderBatch(nb, d, back), 350);
-      }).catch(() => fail());
-    });
     document.getElementById("mapApply").addEventListener("click", (e) => {
       const btn = e.currentTarget;
       const chosen = readSelections(sel);
@@ -4903,7 +4834,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // categories picked in this review start over; Cancel returns here.
     document.getElementById("reviewColumns")?.addEventListener("click", () => {
       if (R.running) return;
-      renderBatch(b, undefined, () => openReview(b.id, false));
+      renderBatch(b, () => openReview(b.id, false));
     });
     // Picking the account checks the rows for duplicates in it; the review
     // is redrawn only when that changes which rows are duplicates.
