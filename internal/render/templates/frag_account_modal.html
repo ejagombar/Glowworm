@@ -25,7 +25,15 @@
         </select>
       </div>
       <div class="field-row">
-        <label for="accOpening" id="accOpeningLabel">Opening balance</label>
+        <div class="label-row">
+          <label for="accOpening" id="accOpeningLabel">Opening balance</label>
+          <button class="info-btn" type="button" data-info-toggle="accOpeningInfo" aria-expanded="false"
+            aria-controls="accOpeningInfo" aria-label="About the opening balance">i</button>
+        </div>
+        <div class="info-popover" id="accOpeningInfo" hidden>
+          <p class="muted">The balance at the end of the opening date. Transactions on that day are taken as already in it, so only later ones are counted.</p>
+          <p class="muted">From a statement: use the day before it starts, and its opening balance.</p>
+        </div>
         <div class="field-unit">
           <span class="field-unit-symbol">{{.Symbol}}</span>
           <input class="field" id="accOpening" autocomplete="off" type="text" inputmode="decimal" data-money placeholder="0.00" />
