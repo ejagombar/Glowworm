@@ -1943,7 +1943,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const title = document.getElementById("heroTitle");
       if (title) title.textContent = HERO_TITLES[view];
       const range = document.getElementById("heroRange");
-      if (range) range.textContent = `${HERO_RANGES[view]} · all time`;
+      if (range) range.textContent = `${HERO_RANGES[view]} · ${range.dataset.periodLabel || "All time"}`;
       if (typeof redrawChartHost === "function") redrawChartHost(heroChart);
     };
     balanceCards.forEach((card) => {

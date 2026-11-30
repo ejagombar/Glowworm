@@ -199,14 +199,22 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	// The three charts are cut from one reading of the accounts' history.
-	seriesFrom, seriesTo := seriesStart(a), a.Clock.Today()
-	history, historyErr := loadBalanceHistory(a, max(seriesFrom, seriesTo))
+	// The three charts are cut from one reading of the accounts' history,
+	// over the selected date range (clipped to the history there is and to
+	// today). The range's own first and last days are points too, so the
+	// line spans the whole range rather than starting at its first
+	// transaction.
+	today := a.Clock.Today()
+	seriesFrom, seriesTo := max(seriesStart(a), base.PeriodFrom), today
+	if base.PeriodTo != "" {
+		seriesTo = min(base.PeriodTo, today)
+	}
+	history, historyErr := loadBalanceHistory(a, seriesTo)
 	heroSeries := func(scope string) string {
-		if historyErr != nil {
+		if historyErr != nil || seriesFrom > seriesTo {
 			return balanceSeriesJSON(scope, nil, nil)
 		}
-		labels, values := history.series(seriesFrom, seriesTo, a.Clock.Today(), scope)
+		labels, values := history.series(seriesFrom, seriesTo, today, scope, seriesFrom, seriesTo)
 		return balanceSeriesJSON(scope, labels, values)
 	}
 	seriesData := heroSeries("all")
@@ -404,9 +412,9 @@ const maxSeriesPoints = 370
 
 // series is the combined balance of the accounts in scope on each day from
 // from to to that has a transaction, a correction or an opening balance, and
-// on today. An account's balance is its latest correction (or its opening
-// balance) plus the transactions since.
-func (h *balanceHistory) series(from, to, today, scope string) ([]string, []int64) {
+// on today and any extra days. An account's balance is its latest correction
+// (or its opening balance) plus the transactions since.
+func (h *balanceHistory) series(from, to, today, scope string, extra ...string) ([]string, []int64) {
 	if from > to {
 		from, to = to, from
 	}
@@ -430,8 +438,10 @@ func (h *balanceHistory) series(from, to, today, scope string) ([]string, []int6
 			dates[acc.openingDate] = true
 		}
 	}
-	if within(today) {
-		dates[today] = true
+	for _, d := range append(extra, today) {
+		if within(d) {
+			dates[d] = true
+		}
 	}
 	if len(dates) == 0 {
 		return nil, nil
