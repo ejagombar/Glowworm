@@ -163,6 +163,7 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/accounts/{id}/valuations", j(a.apiValuationsList))
 	mux.HandleFunc("POST /api/v1/accounts/{id}/valuations", j(a.apiValuationCreate))
 	mux.HandleFunc("DELETE /api/v1/accounts/{id}/valuations/{vid}", j(a.apiValuationDelete))
+	mux.HandleFunc("GET /api/v1/savings/status", j(a.apiSavingsStatus))
 
 	mux.HandleFunc("GET /api/v1/transactions", j(a.apiTransactionsList))
 	mux.HandleFunc("POST /api/v1/transactions", j(a.apiTransactionCreate))

@@ -3249,6 +3249,38 @@ function parseMoneyInput(raw) {
 }
 const signedMoney = (minor, cc) => (minor < 0 ? "−" : "") + fmtMoneyMinor(minor, cc);
 
+// How up to date each savings balance is, fetched again after one changes:
+// the Savings cards' "Updated …" lines and alerts, the tab's count and the
+// app icon's badge.
+function refreshSavingsStatus() {
+  fetch("/api/v1/savings/status").then((r) => jsonOk(r)).then((st) => {
+    document.querySelectorAll("[data-savings-account]").forEach((card) => {
+      const a = st.accounts && st.accounts[card.dataset.savingsAccount];
+      if (!a) return;
+      card.classList.toggle("is-due", a.due);
+      const age = card.querySelector(".savings-age");
+      if (!age) return;
+      age.classList.toggle("due", a.due);
+      age.innerHTML = (a.due ? '<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>' : "") + esc(a.text);
+    });
+    const n = st.due || 0;
+    const tab = document.querySelector('.tabnav a[href="/savings"]');
+    let dot = tab && tab.querySelector(".tab-dot");
+    if (tab && n > 0 && !dot) {
+      dot = document.createElement("span");
+      dot.className = "tab-dot";
+      tab.appendChild(dot);
+    }
+    if (dot && n > 0) {
+      dot.textContent = String(n);
+      dot.dataset.balancesDue = String(n);
+      dot.title = `${n} balance${n === 1 ? "" : "s"} to update`;
+      dot.setAttribute("aria-label", `${n} to update`);
+    } else if (dot) dot.remove();
+    if ("setAppBadge" in navigator && window.isSecureContext) (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  }).catch(() => {});
+}
+
 // A balance panel (frag_balance_panel.html) records an account's balance on
 // a day: a savings account's value on the Savings tab, or the balance a bank
 // statement shows for a current or credit account on History, which is
@@ -3325,8 +3357,9 @@ function initBalancePanel(root, onChange) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Savings tab: one panel per savings account.
-  document.querySelectorAll("#view-savings [data-balance-panel]").forEach((p) => initBalancePanel(p));
+  // Savings tab: one panel per savings account. A balance recorded or
+  // deleted there updates the cards' alerts and the tab's count in place.
+  document.querySelectorAll("#view-savings [data-balance-panel]").forEach((p) => initBalancePanel(p, refreshSavingsStatus));
   // History: the Reconciled card opens a statement balance for a current or
   // credit account; closing it after a change reloads the page's figures.
   const modal = document.getElementById("reconcileModal");

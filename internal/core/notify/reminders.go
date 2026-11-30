@@ -258,6 +258,10 @@ func age(st ledger.Status) string {
 		return "has never been recorded"
 	case st.DaysSince == 0:
 		return "was last updated today"
+	case st.Opened && st.DaysSince == 1:
+		return "was set when it opened yesterday"
+	case st.Opened:
+		return fmt.Sprintf("was set when it opened, %d days ago", st.DaysSince)
 	case st.DaysSince == 1:
 		return "was last updated yesterday"
 	default:

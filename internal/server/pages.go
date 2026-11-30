@@ -715,20 +715,25 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 }
 
 // balanceAge says how old an account's latest recorded balance is.
+// An account whose only balance is its opening one says when it opened.
 func balanceAge(st ledger.Status) string {
+	verb := "Updated"
+	if st.Opened {
+		verb = "Opened"
+	}
 	switch {
 	case st.DaysSince < 0:
 		return "No balance yet"
 	case st.DaysSince == 0:
-		return "Updated today"
+		return verb + " today"
 	case st.DaysSince == 1:
-		return "Updated yesterday"
+		return verb + " yesterday"
 	case st.DaysSince < 60:
-		return fmt.Sprintf("Updated %d days ago", st.DaysSince)
+		return fmt.Sprintf("%s %d days ago", verb, st.DaysSince)
 	case st.DaysSince < 730:
-		return fmt.Sprintf("Updated %d months ago", st.DaysSince/30)
+		return fmt.Sprintf("%s %d months ago", verb, st.DaysSince/30)
 	}
-	return fmt.Sprintf("Updated %d years ago", st.DaysSince/365)
+	return fmt.Sprintf("%s %d years ago", verb, st.DaysSince/365)
 }
 
 func (a *App) handleImport(w http.ResponseWriter, r *http.Request) error {

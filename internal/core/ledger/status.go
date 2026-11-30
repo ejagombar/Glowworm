@@ -5,9 +5,12 @@ type Status struct {
 	Account *Account
 	Balance int64
 	// LastValued is the latest recorded balance's date ("" for none), and
-	// DaysSince how long ago that was (-1 for none).
+	// DaysSince how long ago that was (-1 for none). The opening balance
+	// counts as one on its date, so a new account isn't out of date; Opened
+	// says it's the opening balance, with no balance recorded since.
 	LastValued string
 	DaysSince  int
+	Opened     bool
 	// ReminderDays is the interval that applies (the setting, for savings
 	// accounts), 0 for none. Due says the balance is older than that, or
 	// was never recorded.
@@ -18,8 +21,11 @@ type Status struct {
 // Status works out the account's status as of the book's day.
 func (b *Book) Status(a *Account) Status {
 	s := Status{Account: a, Balance: a.BalanceOn(b.Today), LastValued: a.lastValue, DaysSince: -1}
-	if a.lastValue != "" {
-		s.DaysSince = daysBetween(a.lastValue, b.Today)
+	if d := a.OpeningDate; validDay(d) && d <= b.Today && d > s.LastValued {
+		s.LastValued, s.Opened = d, true
+	}
+	if s.LastValued != "" {
+		s.DaysSince = daysBetween(s.LastValued, b.Today)
 	}
 	if a.Type == "savings" {
 		s.ReminderDays = b.ReminderDays
