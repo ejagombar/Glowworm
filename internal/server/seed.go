@@ -66,9 +66,9 @@ func (a *App) seedExampleWidgets(tx *sql.Tx) error {
 		title, typ, plan string
 		col, rows        int
 	}{
-		{"Spending by category — this month", "bar", seedSpecSpendByCategory(), 8, 4},
+		{"Spending by category", "bar", seedSpecSpendByCategory(), 8, 4},
 		{"Savings rate", "number", seedSpecSavingsRate(), 4, 2},
-		{"Spending mix — this month", "pie", seedSpecSpendByCategory(), 4, 3},
+		{"Spending mix", "pie", seedSpecSpendByCategory(), 4, 3},
 		{"Top merchants", "table", seedSpecTopMerchants(), 8, 4},
 	}
 	var diff []audit.DiffLine

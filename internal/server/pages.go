@@ -199,10 +199,6 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	incomeMinor, spendMinor := a.monthTotals()
-	incomeTrendLabel, incomeTrendDate := a.lastIncomeTrend()
-	spendPct, spendDir := a.spendTrend()
-
 	// The three charts are cut from one reading of the accounts' history.
 	seriesFrom, seriesTo := seriesStart(a), a.Clock.Today()
 	history, historyErr := loadBalanceHistory(a, max(seriesFrom, seriesTo))
@@ -224,86 +220,23 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 
 	data := struct {
 		*viewBase
-		Accounts        []*accountCard
-		AvailableMinor  int64
-		SavingsMinor    int64
-		IncomeMinor     int64
-		IncomeTrend     string
-		IncomeTrendDate string
-		SpendMinor      int64
-		SpendPct        string
-		SpendDir        string
-		HeroChart       string
-		HeroAvailable   string
-		HeroSavings     string
-		Widgets         []*WidgetView
+		Accounts       []*accountCard
+		AvailableMinor int64
+		SavingsMinor   int64
+		HeroChart      string
+		HeroAvailable  string
+		HeroSavings    string
+		Widgets        []*WidgetView
 	}{
 		viewBase:       base,
 		Accounts:       cards,
 		AvailableMinor: available, SavingsMinor: savings,
-		IncomeMinor: incomeMinor,
-		IncomeTrend: incomeTrendLabel, IncomeTrendDate: incomeTrendDate,
-		SpendMinor: spendMinor, SpendPct: spendPct, SpendDir: spendDir,
 		HeroChart:     seriesData,
 		HeroAvailable: seriesAvailable,
 		HeroSavings:   seriesSavings,
 		Widgets:       widgetViews,
 	}
 	return a.Render.Render(w, "dashboard", data)
-}
-
-func (a *App) monthTotals() (income, spend int64) {
-	from, to := periods.ThisMonth(a.Clock.TodayTime())
-	var i, sp any
-	_ = a.DB.QueryRow(`SELECT COALESCE(SUM(amount_minor),0) FROM transactions
-		WHERE deleted_at IS NULL AND type='income' AND date BETWEEN ? AND ?`, from, to).Scan(&i)
-	_ = a.DB.QueryRow(`SELECT COALESCE(SUM(-amount_minor),0) FROM transactions
-		WHERE deleted_at IS NULL AND type='expense' AND date BETWEEN ? AND ?`, from, to).Scan(&sp)
-	income, _ = i.(int64)
-	spend, _ = sp.(int64)
-	return income, spend
-}
-
-func (a *App) lastIncomeTrend() (string, string) {
-	var label, date string
-	err := a.DB.QueryRow(`SELECT rk.label, t.date FROM transactions t
-		JOIN recurring_keys rk ON rk.key = t.recurring_key
-		WHERE t.deleted_at IS NULL AND t.type='income' AND t.recurring_key IS NOT NULL
-		ORDER BY t.date DESC LIMIT 1`).Scan(&label, &date)
-	if err != nil {
-		var l2 string
-		err2 := a.DB.QueryRow(`SELECT description, date FROM transactions
-			WHERE deleted_at IS NULL AND type='income' ORDER BY date DESC LIMIT 1`).Scan(&l2, &date)
-		if err2 != nil {
-			return "", ""
-		}
-		return l2, date
-	}
-	return label, date
-}
-
-func (a *App) spendTrend() (string, string) {
-	_, to := periods.ThisMonth(a.Clock.TodayTime())
-	pf, pt := periods.PrevMonth(a.Clock.TodayTime())
-	var cur, prev any
-	_ = a.DB.QueryRow(`SELECT COALESCE(SUM(-amount_minor),0) FROM transactions
-		WHERE deleted_at IS NULL AND type='expense' AND date BETWEEN ? AND ?`, pf[:8]+"01", to).Scan(&cur)
-	_ = a.DB.QueryRow(`SELECT COALESCE(SUM(-amount_minor),0) FROM transactions
-		WHERE deleted_at IS NULL AND type='expense' AND date BETWEEN ? AND ?`, pf, pt).Scan(&prev)
-	c, _ := cur.(int64)
-	p, _ := prev.(int64)
-	if p == 0 {
-		return "", "flat"
-	}
-	pct := int(float64(c-p) / float64(p) * 100)
-	sign := "+"
-	dir := "up"
-	if pct < 0 {
-		sign = "−"
-		pct = -pct
-		dir = "down"
-	}
-	return fmt.Sprintf("%s%d%% vs last month", sign, pct), dir
 }
 
 // balanceSeriesJSON is a balance chart's data for the dashboard: one line,

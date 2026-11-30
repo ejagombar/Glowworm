@@ -14,22 +14,6 @@
             <div class="stat-label">Savings</div>
             <div class="stat-value">{{money .SavingsMinor .Currency}}</div>
           </article>
-          <article class="stat-card compact">
-            <span class="stat-icon"><svg class="icon"><use href="#i-up"/></svg></span>
-            <div class="stat-label">Income this month</div>
-            <div class="stat-value">{{money .IncomeMinor .Currency}}</div>
-            {{if .IncomeTrend}}
-            <div class="stat-trend up"><svg class="icon"><use href="#i-up"/></svg> {{.IncomeTrend}} · {{dayMonth .IncomeTrendDate}}</div>
-            {{end}}
-          </article>
-          <article class="stat-card compact">
-            <span class="stat-icon"><svg class="icon"><use href="#i-down"/></svg></span>
-            <div class="stat-label">Spent this month</div>
-            <div class="stat-value">{{money .SpendMinor .Currency}}</div>
-            {{if .SpendPct}}
-            <div class="stat-trend {{.SpendDir}}"><svg class="icon"><use href="#i-down"/></svg> {{.SpendPct}}</div>
-            {{end}}
-          </article>
         </div>
 
         <div class="panel overview-chart">

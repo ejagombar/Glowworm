@@ -353,12 +353,12 @@ func (a *App) WidgetUnpin(id string) error {
 
 // The example widgets a fresh dashboard starts with (see SeedExamples).
 
-// spendByCategorySQL covers the calendar month to date, rolling over with
-// it, as the "— this month" titles say.
+// spendByCategorySQL follows the selected date range. Migration 0002 moved
+// widgets seeded with the old month-to-date version onto it.
 const spendByCategorySQL = `SELECT COALESCE(c.name, 'Uncategorised') AS category, SUM(-t.amount_minor) AS spend
 FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 WHERE t.deleted_at IS NULL AND t.type = 'expense'
-  AND t.date BETWEEN date('now', 'start of month') AND date('now')
+  AND t.date BETWEEN :from AND :to
 GROUP BY t.category_id ORDER BY spend DESC LIMIT 8`
 
 // savingsRateSQL is the share of income not spent over the selected range.
