@@ -107,29 +107,28 @@ func (s *aiSetup) roleClient(secret *crypto.Secret, role string) (ai.Provider, e
 }
 
 // docsClient is the model PDF imports use: the one chosen for them, or else
-// the categorisation model when it reads PDFs. Nil when there's neither.
-func (s *aiSetup) docsClient(secret *crypto.Secret) (ai.Provider, error) {
-	if p := s.models[modelRoleDocuments+"_provider"]; p != "" && s.keys[p] != nil {
-		return s.client(secret, p, s.models[modelRoleDocuments])
-	}
+// the categorisation model. Nil when there's neither. readsPDF says whether
+// it's sent the PDF itself; any other model is sent the text Glowworm reads
+// out of it, which suits local models and any provider.
+func (s *aiSetup) docsClient(secret *crypto.Secret) (c ai.Provider, readsPDF bool, err error) {
 	p, m := s.forRole(modelRoleCategorisation)
-	c, err := s.client(secret, p, m)
-	if err != nil || c == nil {
-		return nil, err
+	if dp := s.models[modelRoleDocuments+"_provider"]; dp != "" && s.keys[dp] != nil {
+		p, m = dp, s.models[modelRoleDocuments]
+	}
+	if c, err = s.client(secret, p, m); err != nil || c == nil {
+		return nil, false, err
 	}
 	if m = ai.EffectiveModel(c); m == "" {
 		m = ai.DefaultModel(p)
 	}
-	if !ai.SupportsPDF(p, m) {
-		return nil, nil
-	}
-	return c, nil
+	return c, ai.SupportsPDF(p, m), nil
 }
 
 // aiClients are the models in use: for categorising imports, for the
 // Queries page and for reading PDF statements.
 type aiClients struct {
 	cat, queries, docs ai.Provider
+	docsReadPDF        bool // docs is sent the PDF itself, not its text
 }
 
 // resolveProviders returns the provider for import/categorisation work, the
@@ -137,7 +136,7 @@ type aiClients struct {
 func resolveProviders(db *store.DB, secret *crypto.Secret, log *slog.Logger) aiClients {
 	if os.Getenv("GLOWWORM_AI_MOCK") == "1" {
 		log.Info("using mock AI provider (GLOWWORM_AI_MOCK=1)")
-		return aiClients{&ai.Mock{}, &ai.Mock{}, &ai.Mock{}}
+		return aiClients{cat: &ai.Mock{}, queries: &ai.Mock{}, docs: &ai.Mock{}, docsReadPDF: true}
 	}
 	s, err := loadAISetup(&repos.AIConfig{DB: db})
 	if err != nil {
@@ -157,7 +156,7 @@ func (s *aiSetup) clients(secret *crypto.Secret, log *slog.Logger) aiClients {
 		log.Error("ai provider", "role", modelRoleQueries, "err", err)
 		out.queries = nil
 	}
-	if out.docs, err = s.docsClient(secret); err != nil {
+	if out.docs, out.docsReadPDF, err = s.docsClient(secret); err != nil {
 		log.Error("ai provider", "role", modelRoleDocuments, "err", err)
 		out.docs = nil
 	}

@@ -32,7 +32,8 @@ type Service struct {
 	Audit       *audit.Writer
 	Cat         *categoriser.Service
 	Provider    ai.Provider
-	DocProvider ai.Provider // reads PDF statements; nil when no model that reads PDFs is set up
+	DocProvider ai.Provider // reads PDF statements; nil when no model is set up
+	DocReadsPDF bool        // DocProvider is sent the PDF itself; otherwise its text
 	DisplayCC   string
 	FX          fx.Source // daily rates for foreign-currency rows; nil = manual rates only
 	AfterCommit func(batchID string)

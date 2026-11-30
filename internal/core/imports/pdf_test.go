@@ -17,7 +17,7 @@ func pdfFile(name string) NamedFile {
 func TestPDFImport(t *testing.T) {
 	s := newTestService(t)
 	seedImportFixtures(t, s)
-	s.DocProvider = &ai.Mock{}
+	s.DocProvider, s.DocReadsPDF = &ai.Mock{}, true
 	acc := "acc-main"
 	b, err := s.UploadPDFs([]NamedFile{pdfFile("May.pdf"), pdfFile("June.pdf")}, &acc)
 	if err != nil {
@@ -66,7 +66,7 @@ func TestPDFUploadRefusals(t *testing.T) {
 	if _, err := s.UploadPDFs([]NamedFile{pdfFile("May.pdf")}, nil); !errors.Is(err, ErrNoPDFModel) {
 		t.Fatalf("no PDF model: err = %v", err)
 	}
-	s.DocProvider = &ai.Mock{}
+	s.DocProvider, s.DocReadsPDF = &ai.Mock{}, true
 	if _, err := s.UploadPDFs([]NamedFile{pdfFile("May.pdf"), {Name: "a.csv", Data: []byte("Date,Amount\n")}}, nil); err == nil {
 		t.Fatal("a CSV went in with the PDFs")
 	}

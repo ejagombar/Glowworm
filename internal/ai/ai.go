@@ -2,8 +2,8 @@ package ai
 
 import (
 	"bytes"
-	"encoding/base64"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -111,7 +111,7 @@ func turnsFor(req *StructuredRequest, feedback string) (string, []ChatMessage) {
 func capabilityPromptInstructions(capability string) string {
 	switch capability {
 	case "statement_extraction":
-		return `Read the attached bank or credit card statement (a PDF) and list every transaction in it.
+		return `Read the bank or credit card statement and list every transaction in it. The statement is the attached PDF or, when there's no attachment, statement_text: its text read out row by row as laid out on each page, so a transaction's date, details and amount may sit on neighbouring lines.
 - One entry per transaction actually on the statement, in the order shown. Leave out summary lines: opening and closing balances, totals, subtotals, brought/carried forward lines, minimum payment notices, interest rate tables, and pending or upcoming transactions.
 - date: when the transaction happened, as YYYY-MM-DD. If the statement shows only day and month, take the year from the statement period (a December line on a January statement is the earlier year).
 - description: the payee or transaction details as printed, on one line. Join a description split over lines; leave out card numbers, FX rate notes and repeated labels like "Purchase" or "Card payment".

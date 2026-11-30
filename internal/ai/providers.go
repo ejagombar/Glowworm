@@ -299,7 +299,8 @@ func (p *Ollama) Name() string { return "ollama" }
 
 func (p *Ollama) CompleteStructured(req *StructuredRequest) (string, *Usage, error) {
 	if len(req.Files) > 0 {
-		return "", nil, &ErrUnavailable{Reason: "Ollama models can't read PDFs here; choose another provider's model for PDF imports"}
+		// Callers send Ollama a PDF's text instead: see SupportsPDF.
+		return "", nil, &ErrUnavailable{Reason: "Ollama models can't read PDFs themselves"}
 	}
 	base := p.BaseURL
 	if base == "" {
@@ -336,7 +337,7 @@ func (p *Ollama) CompleteStructured(req *StructuredRequest) (string, *Usage, err
 			"prompt":  prompt,
 			"stream":  false,
 			"format":  "json",
-			"options": map[string]any{"temperature": 0},
+			"options": ollamaOptions(prompt, req.MaxTokens),
 		}
 		var resp struct {
 			Response string `json:"response"`
@@ -350,6 +351,25 @@ func (p *Ollama) CompleteStructured(req *StructuredRequest) (string, *Usage, err
 		}
 		return out, &Usage{Model: model}, nil
 	}, validJSON)
+}
+
+// ollamaOptions sets the context window when a request needs more than
+// Ollama's default of a few thousand tokens, which it would otherwise cut
+// from the start of the prompt without a word: a statement's text, say.
+func ollamaOptions(prompt string, maxTokens int) map[string]any {
+	opts := map[string]any{"temperature": 0}
+	need := len(prompt)/3 + maxTokens // a token is ~3-4 characters
+	if need > 4096 {
+		ctx := 8192
+		for ctx < need && ctx < 131072 {
+			ctx *= 2
+		}
+		opts["num_ctx"] = ctx
+		if maxTokens > 0 {
+			opts["num_predict"] = maxTokens
+		}
+	}
+	return opts
 }
 
 // DefaultModel is the model a provider uses when none is chosen.

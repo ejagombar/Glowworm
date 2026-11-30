@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +72,17 @@ func TestSupportsPDF(t *testing.T) {
 		if got := SupportsPDF(c.provider, c.model); got != c.want {
 			t.Errorf("SupportsPDF(%s, %s) = %v", c.provider, c.model, got)
 		}
+	}
+}
+
+// Ollama cuts a prompt longer than its default context from the start
+// without a word, so a long one (a statement's text) asks for room.
+func TestOllamaOptions(t *testing.T) {
+	if o := ollamaOptions("short", 4000); o["num_ctx"] != nil {
+		t.Errorf("short prompt: %v", o)
+	}
+	o := ollamaOptions(strings.Repeat("x", 60_000), 8192)
+	if o["num_ctx"] != 32768 || o["num_predict"] != 8192 {
+		t.Errorf("long prompt: %v", o)
 	}
 }

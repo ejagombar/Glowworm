@@ -2557,7 +2557,7 @@ function setupAISettings(root) {
       queryPicker?.setModels(models, pickerFallback);
       catPicker?.setModels(models, pickerFallback);
       // Only models that read PDFs themselves.
-      docPicker?.setModels(models.filter((m) => m.pdf), pickerFallback);
+      docPicker?.setModels(models, pickerFallback);
       setStatus((b.sources || []).filter((src) => src.error).map((src) =>
         aiProblemHTML(src.label, src.error, "Showing a built-in list of its models instead.")));
     } catch (e) {

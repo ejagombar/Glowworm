@@ -13,6 +13,7 @@ func (a *App) setProviders(c aiClients) {
 	a.Cat.Provider = c.cat
 	a.Imports.Provider = c.cat
 	a.Imports.DocProvider = c.docs
+	a.Imports.DocReadsPDF = c.docsReadPDF
 	a.Query.Provider = c.queries
 }
 

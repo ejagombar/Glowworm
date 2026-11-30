@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -70,8 +71,8 @@ func pdfMapping() *importer.Mapping {
 	}
 }
 
-// ErrNoPDFModel: no model that reads PDFs is set up.
-var ErrNoPDFModel = &ValidationError{Message: "Reading PDF statements needs an AI model that reads PDFs. Choose one under PDF import model in Settings → AI."}
+// ErrNoPDFModel: no AI model is set up to read PDFs with.
+var ErrNoPDFModel = &ValidationError{Message: "Reading PDF statements needs an AI model. Set one up in Settings → AI."}
 
 // UploadPDFs starts an import of one or more PDF statements. They're read
 // by ExtractPDFs, which the page runs next so it can show the progress.
@@ -142,8 +143,8 @@ func (s *Service) UploadPDFs(files []NamedFile, accountID *string) (*Batch, erro
 }
 
 // pdfReadTimeout is how long one PDF may take to read; a long statement
-// can take a model a minute or two.
-const pdfReadTimeout = 4 * time.Minute
+// can take a model a minute or two, and a local model far longer.
+const pdfReadTimeout = 10 * time.Minute
 
 // ExtractPDFs reads each PDF of a batch with the AI, a few at a time,
 // reporting each one as it starts and finishes ("pdf_start", "pdf_done",
@@ -227,7 +228,7 @@ func (s *Service) extractPDFs(batchID string, progress func(Progress)) (*Batch, 
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			report(Progress{Phase: "pdf_start", Index: i, Total: total, Message: f.Name})
-			results[i] = readPDF(provider, f)
+			results[i] = readPDF(provider, s.DocReadsPDF, f)
 			if e := results[i].statement.Error; e != "" {
 				report(Progress{Phase: "pdf_failed", Index: i, Total: total, Message: f.Name + ": " + e})
 			} else {
@@ -303,16 +304,40 @@ type pdfReply struct {
 	Transactions [][]any `json:"transactions"`
 }
 
-func readPDF(provider ai.Provider, f NamedFile) pdfResult {
+// readPDF has the model read one statement. A model that reads PDFs is
+// sent the file; any other is sent the text read out of it, as is one that
+// turns the file down after all.
+func readPDF(provider ai.Provider, readsPDF bool, f NamedFile) pdfResult {
 	st := PDFStatement{File: f.Name}
-	out, _, err := provider.CompleteStructured(&ai.StructuredRequest{
-		Capability: "statement_extraction",
-		PromptJSON: map[string]any{"filename": f.Name},
-		Files:      []ai.File{{Name: f.Name, MIME: "application/pdf", Data: f.Data}},
-		MaxTokens:  8192,
-		Timeout:    pdfReadTimeout,
-	})
+	req := func(withFile bool) (string, error) {
+		r := &ai.StructuredRequest{
+			Capability: "statement_extraction",
+			PromptJSON: map[string]any{"filename": f.Name},
+			MaxTokens:  8192,
+			Timeout:    pdfReadTimeout,
+		}
+		if withFile {
+			r.Files = []ai.File{{Name: f.Name, MIME: "application/pdf", Data: f.Data}}
+		} else {
+			text, err := pdfText(f.Data)
+			if err != nil {
+				return "", err
+			}
+			r.PromptJSON["statement_text"] = text
+		}
+		out, _, err := provider.CompleteStructured(r)
+		return out, err
+	}
+	out, err := req(readsPDF)
+	if readsPDF && refusedFile(err) {
+		out, err = req(false)
+	}
 	if err != nil {
+		var te *pdfTextError
+		if errors.As(err, &te) {
+			st.Error = te.Error()
+			return pdfResult{statement: st}
+		}
 		e := ai.Explain(err)
 		st.Error = e.Summary
 		if e.Detail != "" {
@@ -388,4 +413,18 @@ func pdfTable(det *Detection) ([][]string, error) {
 		return nil, &ValidationError{Message: "This PDF import has no rows to read; upload the PDFs again."}
 	}
 	return det.Extracted, nil
+}
+
+// refusedFile is a provider turning down the request itself (a model the
+// heuristics took for one that reads PDFs, say) rather than failing.
+func refusedFile(err error) bool {
+	var u *ai.ErrUnavailable
+	if !errors.As(err, &u) {
+		return false
+	}
+	switch u.Status {
+	case 400, 404, 413, 415, 422:
+		return true
+	}
+	return false
 }

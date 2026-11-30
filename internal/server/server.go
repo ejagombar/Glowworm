@@ -143,7 +143,7 @@ func New(cfg config.Config, db *store.DB, secret *crypto.Secret, log *slog.Logge
 	}
 	app.Imports = &imports.Service{
 		DB: db, Accounts: rp.Accounts, Txs: rp.Transactions, Audit: writer,
-		Cat: app.Cat, Provider: provider, DocProvider: clients.docs, DisplayCC: displayCC, Log: log,
+		Cat: app.Cat, Provider: provider, DocProvider: clients.docs, DocReadsPDF: clients.docsReadPDF, DisplayCC: displayCC, Log: log,
 	}
 	if cfg.ExchangeRates != "off" {
 		app.Imports.FX = &fx.Frankfurter{DB: db}

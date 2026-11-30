@@ -151,7 +151,7 @@
                         aria-controls="aiDocModelInfo" aria-label="About the PDF import model">i</button>
                 </div>
                 <div class="info-popover" id="aiDocModelInfo" hidden>
-                    <p class="muted">Reads PDF statements on the Import page. Only models that read PDFs themselves are listed. Auto uses the categorisation model when it can.</p>
+                    <p class="muted">Reads PDF statements on the Import page. Auto uses the categorisation model. Models that read PDFs themselves (Claude, Gemini, GPT-4o and later) are sent the file, which also copes with scans; any other, local ones included, is sent the text Glowworm reads out of the PDF.</p>
                 </div>
                 <div class="model-picker" id="aiModelDoc" data-value="{{.AIDocModel}}">
                     <input class="field" id="aiModelDocInput" type="text" autocomplete="off" spellcheck="false"
