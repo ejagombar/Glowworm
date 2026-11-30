@@ -12,6 +12,55 @@ import (
 type ModelInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// PDF: the model reads PDF files itself, so it can be used for PDF
+	// imports (see SupportsPDF).
+	PDF bool `json:"pdf,omitempty"`
+}
+
+// SupportsPDF says whether a provider's model reads PDFs itself. OpenRouter
+// says so in its model list (ListModels reads that); for the others it goes
+// by model family. Ollama and custom endpoints are taken not to.
+func SupportsPDF(provider, model string) bool {
+	m := strings.ToLower(model)
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(m, w) {
+				return true
+			}
+		}
+		return false
+	}
+	switch provider {
+	case "anthropic":
+		// Every Claude model from 3.5 on; not Claude 2 or the first Claude 3s.
+		return strings.HasPrefix(m, "claude-") &&
+			!has("claude-2", "claude-instant", "claude-3-haiku", "claude-3-sonnet", "claude-3-opus")
+	case "google":
+		return strings.HasPrefix(m, "gemini-") && !has("embedding", "imagen", "tts", "image", "aqa", "gemini-1.0", "gemini-pro-vision")
+	case "openai":
+		for _, p := range []string{"gpt-4o", "gpt-4.1", "gpt-5", "o1", "o3", "o4"} {
+			if strings.HasPrefix(m, p) {
+				return !has("audio", "realtime", "transcribe", "tts", "search", "image", "embedding", "codex", "o1-mini", "o1-preview")
+			}
+		}
+		return false
+	case "openrouter":
+		// For the built-in list when the live one can't be had:
+		// "anthropic/claude-3.5-sonnet" is judged as Anthropic's.
+		vendor, name, ok := strings.Cut(m, "/")
+		if !ok {
+			return false
+		}
+		switch vendor {
+		case "anthropic":
+			return SupportsPDF("anthropic", strings.ReplaceAll(name, ".", "-"))
+		case "google":
+			return SupportsPDF("google", name)
+		case "openai":
+			return SupportsPDF("openai", name)
+		}
+	}
+	return false
 }
 
 func getJSON(ctx context.Context, url string, headers map[string]string, out any) error {
@@ -53,8 +102,11 @@ func ListModels(provider, baseURL, apiKey string, timeout time.Duration) ([]Mode
 		}
 		var resp struct {
 			Data []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
+				ID           string `json:"id"`
+				Name         string `json:"name"`
+				Architecture struct {
+					InputModalities []string `json:"input_modalities"`
+				} `json:"architecture"`
 			} `json:"data"`
 		}
 		if err := getJSON(ctx, base+"/models", headers, &resp); err != nil {
@@ -65,7 +117,13 @@ func ListModels(provider, baseURL, apiKey string, timeout time.Duration) ([]Mode
 			if m.ID == "" {
 				continue
 			}
-			out = append(out, ModelInfo{ID: m.ID, Name: m.Name})
+			// "file" among its inputs: it reads PDFs itself. (OpenRouter
+			// would turn a PDF into text for the others, at a charge.)
+			pdf := false
+			for _, in := range m.Architecture.InputModalities {
+				pdf = pdf || in == "file"
+			}
+			out = append(out, ModelInfo{ID: m.ID, Name: m.Name, PDF: pdf})
 		}
 		return out, nil
 
@@ -93,7 +151,7 @@ func ListModels(provider, baseURL, apiKey string, timeout time.Duration) ([]Mode
 			if m.ID == "" {
 				continue
 			}
-			out = append(out, ModelInfo{ID: m.ID, Name: m.ID})
+			out = append(out, ModelInfo{ID: m.ID, Name: m.ID, PDF: provider == "openai" && SupportsPDF(provider, m.ID)})
 		}
 		return out, nil
 
@@ -120,7 +178,7 @@ func ListModels(provider, baseURL, apiKey string, timeout time.Duration) ([]Mode
 			if name == "" {
 				name = m.ID
 			}
-			out = append(out, ModelInfo{ID: m.ID, Name: name})
+			out = append(out, ModelInfo{ID: m.ID, Name: name, PDF: SupportsPDF(provider, m.ID)})
 		}
 		return out, nil
 
@@ -145,7 +203,7 @@ func ListModels(provider, baseURL, apiKey string, timeout time.Duration) ([]Mode
 			if name == "" {
 				name = id
 			}
-			out = append(out, ModelInfo{ID: id, Name: name})
+			out = append(out, ModelInfo{ID: id, Name: name, PDF: SupportsPDF(provider, id)})
 		}
 		return out, nil
 
@@ -179,7 +237,7 @@ func FallbackModels(provider string) []ModelInfo {
 	list := func(ids ...string) []ModelInfo {
 		out := make([]ModelInfo, 0, len(ids))
 		for _, id := range ids {
-			out = append(out, ModelInfo{ID: id, Name: id})
+			out = append(out, ModelInfo{ID: id, Name: id, PDF: SupportsPDF(provider, id)})
 		}
 		return out
 	}

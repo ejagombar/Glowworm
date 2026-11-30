@@ -17,7 +17,7 @@ func TestListModelsOpenRouter(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[
-			{"id":"openai/gpt-4o-mini","name":"OpenAI: GPT-4o mini"},
+			{"id":"openai/gpt-4o-mini","name":"OpenAI: GPT-4o mini","architecture":{"input_modalities":["text","image","file"]}},
 			{"id":"anthropic/claude-3.5-sonnet","name":"Anthropic: Claude 3.5 Sonnet"},
 			{"id":"","name":"broken entry"}
 		]}`))
@@ -30,8 +30,12 @@ func TestListModelsOpenRouter(t *testing.T) {
 	if len(models) != 2 {
 		t.Fatalf("got %d models, want 2 (empty ids skipped)", len(models))
 	}
-	if models[0].ID != "openai/gpt-4o-mini" || models[0].Name != "OpenAI: GPT-4o mini" {
+	if models[0].ID != "openai/gpt-4o-mini" || models[0].Name != "OpenAI: GPT-4o mini" || !models[0].PDF {
 		t.Errorf("model[0] = %+v", models[0])
+	}
+	// Only the list says which read files: no "file" input, no PDFs.
+	if models[1].PDF {
+		t.Errorf("model[1] = %+v, should not read PDFs", models[1])
 	}
 }
 

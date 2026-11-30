@@ -53,12 +53,23 @@ func (p *OpenAI) CompleteStructured(req *StructuredRequest) (string, *Usage, err
 	}
 	return retry(func(feedback string) (string, *Usage, error) {
 		_, turns := turnsFor(req, feedback)
-		msgs := make([]map[string]string, 0, len(turns)+1)
+		msgs := make([]map[string]any, 0, len(turns)+1)
 		if sys != "" {
-			msgs = append(msgs, map[string]string{"role": "system", "content": sys})
+			msgs = append(msgs, map[string]any{"role": "system", "content": sys})
 		}
-		for _, m := range turns {
-			msgs = append(msgs, map[string]string{"role": m.Role, "content": m.Content})
+		withFiles := lastUser(turns)
+		for i, m := range turns {
+			if i != withFiles || len(req.Files) == 0 {
+				msgs = append(msgs, map[string]any{"role": m.Role, "content": m.Content})
+				continue
+			}
+			parts := []map[string]any{{"type": "text", "text": m.Content}}
+			for _, f := range req.Files {
+				parts = append(parts, map[string]any{"type": "file", "file": map[string]any{
+					"filename": f.Name, "file_data": "data:" + f.MIME + ";base64," + f.base64(),
+				}})
+			}
+			msgs = append(msgs, map[string]any{"role": m.Role, "content": parts})
 		}
 		body := map[string]any{
 			"model":           model,
@@ -125,9 +136,21 @@ func (p *Anthropic) CompleteStructured(req *StructuredRequest) (string, *Usage, 
 	}
 	return retry(func(feedback string) (string, *Usage, error) {
 		_, turns := turnsFor(req, feedback)
-		msgs := make([]map[string]string, 0, len(turns))
-		for _, m := range turns {
-			msgs = append(msgs, map[string]string{"role": m.Role, "content": m.Content})
+		msgs := make([]map[string]any, 0, len(turns))
+		withFiles := lastUser(turns)
+		for i, m := range turns {
+			if i != withFiles || len(req.Files) == 0 {
+				msgs = append(msgs, map[string]any{"role": m.Role, "content": m.Content})
+				continue
+			}
+			var parts []map[string]any
+			for _, f := range req.Files {
+				parts = append(parts, map[string]any{"type": "document", "source": map[string]any{
+					"type": "base64", "media_type": f.MIME, "data": f.base64(),
+				}})
+			}
+			parts = append(parts, map[string]any{"type": "text", "text": m.Content})
+			msgs = append(msgs, map[string]any{"role": m.Role, "content": parts})
 		}
 		body := map[string]any{
 			"model":       model,
@@ -201,13 +224,20 @@ func (p *Gemini) CompleteStructured(req *StructuredRequest) (string, *Usage, err
 	return retry(func(feedback string) (string, *Usage, error) {
 		_, turns := turnsFor(req, feedback)
 		contents := make([]map[string]any, 0, len(turns))
-		for _, m := range turns {
+		withFiles := lastUser(turns)
+		for i, m := range turns {
 			role := "user"
 			if m.Role == "assistant" {
 				role = "model"
 			}
-			contents = append(contents, map[string]any{"role": role,
-				"parts": []map[string]string{{"text": m.Content}}})
+			parts := []map[string]any{}
+			if i == withFiles {
+				for _, f := range req.Files {
+					parts = append(parts, map[string]any{"inline_data": map[string]any{"mime_type": f.MIME, "data": f.base64()}})
+				}
+			}
+			parts = append(parts, map[string]any{"text": m.Content})
+			contents = append(contents, map[string]any{"role": role, "parts": parts})
 		}
 		body := map[string]any{
 			"contents": contents,
@@ -268,6 +298,9 @@ type Ollama struct {
 func (p *Ollama) Name() string { return "ollama" }
 
 func (p *Ollama) CompleteStructured(req *StructuredRequest) (string, *Usage, error) {
+	if len(req.Files) > 0 {
+		return "", nil, &ErrUnavailable{Reason: "Ollama models can't read PDFs here; choose another provider's model for PDF imports"}
+	}
 	base := p.BaseURL
 	if base == "" {
 		base = "http://localhost:11434"

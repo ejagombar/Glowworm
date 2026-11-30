@@ -2,6 +2,7 @@ package ai
 
 import (
 	"bytes"
+	"encoding/base64"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,29 @@ type StructuredRequest struct {
 
 	System   string
 	Messages []ChatMessage
+
+	// Files go with the (last) user turn, for models that read documents:
+	// see SupportsPDF.
+	Files []File
+}
+
+// File is a document sent with a request, such as a PDF statement.
+type File struct {
+	Name string
+	MIME string
+	Data []byte
+}
+
+func (f File) base64() string { return base64.StdEncoding.EncodeToString(f.Data) }
+
+// lastUser is the index of the last user turn, the one files go with.
+func lastUser(turns []ChatMessage) int {
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].Role == "user" {
+			return i
+		}
+	}
+	return -1
 }
 
 type ChatMessage struct {
