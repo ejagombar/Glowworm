@@ -201,7 +201,8 @@ DATABASE (SQLite). Tables you may query:
 - account_status(account_id, account, account_type, currency, balance_minor,
   last_valued, days_since, reminder_days, due):
   worked out by the app. Each account's balance now, the date of its latest
-  recorded balance and how many days ago that was (NULL if never), the
+  recorded balance (for savings, the opening balance counts) and how many
+  days ago that was (NULL if never), the
   reminder interval that applies (0 = none) and due = 1 when the balance is
   older than that and needs updating.
 Rules: ignore rows with deleted_at NOT NULL. "Spend" = SUM(-amount_minor) over type='expense'
