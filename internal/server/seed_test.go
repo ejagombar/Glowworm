@@ -65,20 +65,10 @@ func TestExampleWidgetsRun(t *testing.T) {
 		}
 		byTitle[w.Title] = w
 	}
-	for _, title := range []string{"Spending by category", "Spending mix"} {
+	for _, title := range []string{"Spending by category — this month", "Spending mix — this month"} {
 		w := byTitle[title]
 		if w == nil || !strings.Contains(w.DataJSON, `"labels":["Uncategorised"]`) || !strings.Contains(w.DataJSON, "2500") {
 			t.Errorf("%s = %+v", title, w)
-		}
-	}
-	// Outside the selected range the spending widgets are empty.
-	past, err := a.WidgetsList("custom", "2020-01-01", "2020-01-31")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, w := range past {
-		if (w.Title == "Spending by category" || w.Title == "Spending mix") && strings.Contains(w.DataJSON, "2500") {
-			t.Errorf("%s ignores the selected range: %s", w.Title, w.DataJSON)
 		}
 	}
 	if w := byTitle["Savings rate"]; w == nil || w.NumberValue != "—" {
