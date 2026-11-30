@@ -3075,14 +3075,88 @@ function enhanceDateInput(input) {
     try { input.showPicker(); } catch (err) { input.focus(); input.click(); }
   });
 }
-const enhanceDateInputs = (root) => root.querySelectorAll?.('input[type="date"]').forEach(enhanceDateInput);
+// Money boxes (input[data-money]) show thousands separators as you type:
+// 10000 reads 10,000. The commas aren't characters you edit: Backspace just
+// after one removes the digit before it, Delete just before one the digit
+// after, and they move as the number grows or shrinks. .value reads and
+// sets the plain number ("10000.5"), so code that parses it needs no
+// change. data-money="k" also takes a trailing k for thousands ("50k"),
+// which parseMoneyInput reads.
+function formatMoneyTyping(raw, allowK) {
+  let v = String(raw).replace(/[^\d.\-kK]/g, "");
+  const neg = v.startsWith("-");
+  const k = allowK && /[kK]$/.test(v);
+  v = v.replace(/[-kK]/g, "");
+  const dot = v.indexOf(".");
+  let int = dot < 0 ? v : v.slice(0, dot);
+  const frac = dot < 0 ? null : v.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+  int = int.replace(/^0+(?=\d)/, "");
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (neg ? "-" : "") + grouped + (frac === null ? "" : "." + frac) + (k ? "k" : "");
+}
+function enhanceMoneyInput(input) {
+  if (input.dataset.moneyBox) return;
+  input.dataset.moneyBox = "1";
+  const allowK = input.dataset.money === "k";
+  if (input.type !== "text") input.type = "text";
+  input.inputMode = "decimal";
+  input.autocomplete = "off";
+  input.removeAttribute("step");
+  const shown = (v) => formatMoneyTyping(v, allowK);
+  // What the box showed before the edit being handled.
+  let last = "";
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get: () => nativeInputValue.get.call(input).replace(/,/g, ""),
+    set: (v) => { nativeInputValue.set.call(input, shown(v == null ? "" : v)); last = nativeInputValue.get.call(input); },
+  });
+  nativeInputValue.set.call(input, shown(nativeInputValue.get.call(input)));
+  last = nativeInputValue.get.call(input);
+  // Reformat, keeping the caret after the same digit it was after.
+  const reformat = (e) => {
+    let cur = nativeInputValue.get.call(input);
+    let caret = input.selectionStart ?? cur.length;
+    // A deletion that only took out a comma (a phone keyboard's Backspace,
+    // which keydown can't see) takes the digit beyond it instead.
+    const kind = String(e.inputType || "");
+    if (kind.startsWith("delete") && cur.length === last.length - 1 && cur.replace(/,/g, "") === last.replace(/,/g, "")) {
+      if (kind === "deleteContentForward") cur = cur.slice(0, caret) + cur.slice(caret + 1);
+      else if (caret > 0) { cur = cur.slice(0, caret - 1) + cur.slice(caret); caret--; }
+    }
+    const before = cur.slice(0, caret).replace(/,/g, "").length;
+    const next = shown(cur);
+    last = next;
+    if (next === nativeInputValue.get.call(input)) return;
+    nativeInputValue.set.call(input, next);
+    let pos = 0;
+    for (let seen = 0; pos < next.length && seen < before; pos++) if (next[pos] !== ",") seen++;
+    input.setSelectionRange(pos, pos);
+  };
+  input.addEventListener("input", reformat);
+  input.addEventListener("focus", () => { last = nativeInputValue.get.call(input); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Backspace" && e.key !== "Delete") return;
+    const { selectionStart: a, selectionEnd: b } = input;
+    if (a !== b) return;
+    const cur = nativeInputValue.get.call(input);
+    // Step over the comma so the key removes the digit beyond it.
+    if (e.key === "Backspace" && cur[a - 1] === ",") input.setSelectionRange(a - 1, a - 1);
+    if (e.key === "Delete" && cur[a] === ",") input.setSelectionRange(a + 1, a + 1);
+  });
+}
+
+const enhanceFields = (root) => {
+  root.querySelectorAll?.('input[type="date"]').forEach(enhanceDateInput);
+  root.querySelectorAll?.("input[data-money]").forEach(enhanceMoneyInput);
+};
 document.addEventListener("DOMContentLoaded", () => {
-  enhanceDateInputs(document);
-  // Date boxes drawn later, such as the transaction editor's.
+  enhanceFields(document);
+  // Boxes drawn later, such as the transaction editor's.
   new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((n) => {
     if (n.nodeType !== 1) return;
     if (n.matches('input[type="date"]')) enhanceDateInput(n);
-    else enhanceDateInputs(n);
+    else if (n.matches("input[data-money]")) enhanceMoneyInput(n);
+    else enhanceFields(n);
   }))).observe(document.body, { childList: true, subtree: true });
 });
 
@@ -3923,7 +3997,7 @@ document.addEventListener("DOMContentLoaded", () => {
               : `<input type="hidden" id="txeCounterpart" value="" /><div class="tx-link-list" id="txeLinkList" role="radiogroup" aria-label="Transfer link"><div class="tx-link-empty">Looking for the other side…</div></div>`}
           </div>
           <label class="tx-field">Amount
-            <input class="field" type="number" step="0.01" id="txeAmount" value="${(t.amount_minor / 100).toFixed(2)}" />
+            <input class="field" type="text" data-money id="txeAmount" value="${(t.amount_minor / 100).toFixed(2)}" />
           </label>
           <div class="tx-editor-actions">
             ${linked ? `<button class="btn btn-ghost btn-xs" id="txeUnlink" type="button">Break link</button>` : ""}
