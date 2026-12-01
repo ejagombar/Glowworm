@@ -931,11 +931,10 @@ func (a *App) apiSnapshot(w http.ResponseWriter, r *http.Request) error {
 	}
 	var txCount int64
 	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM transactions WHERE deleted_at IS NULL AND date <= ?`, date).Scan(&txCount)
-	status, label, hint := a.reconcileSummary(date)
 	writeJSON(w, map[string]any{
 		"date": date, "accounts": items, "total_minor": total,
 		"currency": a.Settings.Get().Currency, "tx_count": txCount,
-		"reconciled": map[string]any{"status": status, "label": label, "hint": hint},
+		"reconciled": a.reconcile(date),
 	})
 	return nil
 }

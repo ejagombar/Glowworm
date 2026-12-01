@@ -64,14 +64,19 @@
     </article>
     <button class="stat-card stat-card-action" type="button" id="reconcileOpen" aria-haspopup="dialog">
       <div class="stat-label">Reconciled <span class="stat-card-cta">Record <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></span></div>
-      <div class="stat-value {{if eq .ReconcileStatus "verified"}}ok{{end}} no-blur" id="timelineReconLabel">{{.ReconcileLabel}}</div>
-      <div class="stat-trend {{if eq .ReconcileStatus "verified"}}up{{end}} no-blur" id="timelineReconHint">{{.ReconcileHint}}</div>
+      <div class="stat-value {{if eq .Recon.Status "verified"}}ok{{end}}{{if eq .Recon.Status "diverged"}} bad{{end}} no-blur" id="timelineReconLabel">{{.Recon.Label}}</div>
+      <div class="stat-trend {{if eq .Recon.Status "verified"}}up{{end}} no-blur" id="timelineReconHint">{{.Recon.Hint}}</div>
     </button>
     <article class="stat-card">
       <div class="stat-label">Transactions in period</div>
       <div class="stat-value no-blur" id="timelineTxCount">{{.TxCountToDate}}</div>
     </article>
   </div>
+
+  <div class="section-head">
+    <h2>Statement checks</h2>
+  </div>
+  <div class="recon-tables" id="reconTables" data-recon="{{jsonAttr .Recon}}" data-currency="{{.Currency}}"></div>
 
   <div class="section-head">
     <h2>Account balances at this date</h2>

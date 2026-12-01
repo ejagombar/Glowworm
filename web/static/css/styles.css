@@ -309,6 +309,8 @@ body.privacy .valuation-value:not(.no-blur):not(:empty),
 body.privacy .balance-panel-now:not(.no-blur):not(:empty),
 body.privacy .valuation-compare:not(.no-blur):not(:empty),
 body.privacy .table-widget td.num:not(.no-blur):not(:empty),
+body.privacy .recon-table td.num:not(.no-blur):not(:empty),
+body.privacy .recon-table td .num:not(.no-blur):not(:empty),
 body.privacy .chart-hover-tip .chart-tip-value:not(.no-blur):not(:empty) {
   position: relative; color: transparent !important; text-shadow: none;
 }
@@ -326,6 +328,8 @@ body.privacy .valuation-value:not(.no-blur):not(:empty) *,
 body.privacy .balance-panel-now:not(.no-blur):not(:empty) *,
 body.privacy .valuation-compare:not(.no-blur):not(:empty) *,
 body.privacy .table-widget td.num:not(.no-blur):not(:empty) *,
+body.privacy .recon-table td.num:not(.no-blur):not(:empty) *,
+body.privacy .recon-table td .num:not(.no-blur):not(:empty) *,
 body.privacy .chart-hover-tip .chart-tip-value:not(.no-blur):not(:empty) * { color: transparent !important; visibility: hidden; }
 body.privacy .stat-value:not(.no-blur):not(:empty)::after,
 body.privacy .account-balance:not(.no-blur):not(:empty)::after,
@@ -341,6 +345,8 @@ body.privacy .valuation-value:not(.no-blur):not(:empty)::after,
 body.privacy .balance-panel-now:not(.no-blur):not(:empty)::after,
 body.privacy .valuation-compare:not(.no-blur):not(:empty)::after,
 body.privacy .table-widget td.num:not(.no-blur):not(:empty)::after,
+body.privacy .recon-table td.num:not(.no-blur):not(:empty)::after,
+body.privacy .recon-table td .num:not(.no-blur):not(:empty)::after,
 body.privacy .chart-hover-tip .chart-tip-value:not(.no-blur):not(:empty)::after {
   /* Figure spaces struck through with a thick line: a bar of fixed width that
      follows the value's own alignment and size. */
@@ -2426,3 +2432,33 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .pdf-rows { margin-top: 10px; font-size: 13px; }
 .pdf-rows summary { cursor: pointer; color: var(--primary); }
 .pdf-rows .pdf-rows-file th { text-align: left; padding-top: 12px; font-weight: 600; }
+
+/* History: statement checks. */
+.recon-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.recon-panel { padding: 14px 16px; min-width: 0; }
+.recon-panel h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.recon-note { margin: -4px 0 8px; font-size: 12px; }
+.recon-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.recon-table th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.recon-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.recon-table tr:last-child td { border-bottom: 0; }
+.recon-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recon-name { font-weight: 500; }
+.recon-name > span:last-child { overflow-wrap: anywhere; }
+.recon-name .account-dot { display: inline-block; margin-right: 8px; vertical-align: 1px; }
+.recon-sub { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.recon-none { color: var(--muted); font-style: italic; }
+.recon-none .link { font-style: normal; }
+.recon-status { white-space: nowrap; }
+.recon-status .icon { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; }
+.recon-status.ok { color: var(--primary); }
+.recon-status.bad { color: var(--danger); }
+.recon-growth.pos { color: var(--primary); }
+.recon-growth.neg { color: var(--danger); }
+.stat-value.bad { color: var(--danger); }
+@media (max-width: 520px) {
+  .recon-tables { grid-template-columns: 1fr; }
+  .recon-panel { padding: 12px; }
+  .recon-table .recon-expected { display: none; }
+  .recon-table th, .recon-table td { padding: 7px 5px; }
+}

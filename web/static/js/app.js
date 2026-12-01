@@ -3428,9 +3428,18 @@ document.addEventListener("DOMContentLoaded", () => {
   modal.querySelectorAll("[data-balance-panel]").forEach((p) => initBalancePanel(p, () => { modal.dataset.changed = "1"; }));
   select?.addEventListener("change", show);
   if (select) show();
-  document.getElementById("reconcileOpen")?.addEventListener("click", () => {
+  const open = () => {
     modal.hidden = false;
     modal.scrollTop = 0;
+  };
+  document.getElementById("reconcileOpen")?.addEventListener("click", open);
+  // An account in the statement checks with nothing recorded opens it there.
+  document.getElementById("reconTables")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-recon-record]");
+    if (!b || !select) return;
+    select.value = b.dataset.reconRecord;
+    show();
+    open();
   });
   modal.querySelectorAll("[data-close-reconcile]").forEach((b) => b.addEventListener("click", () => closeModal("reconcileModal")));
   modal.addEventListener("click", (e) => { if (e.target === modal) closeModal("reconcileModal"); });
@@ -5243,9 +5252,59 @@ window.addEventListener("resize", () => {
   tickResizeTimer = setTimeout(() => { if (layoutTimelineTicks) layoutTimelineTicks(); }, 100);
 });
 
+// History: the Reconciled card and the statement checks under it, for the
+// timeline's date. Current and credit accounts should match their
+// statements to the penny; savings accounts are expected to move with
+// returns, so their change is just shown.
+function renderRecon(rep) {
+  const label = document.getElementById("timelineReconLabel");
+  const hint = document.getElementById("timelineReconHint");
+  if (label && rep.label) {
+    label.textContent = rep.label;
+    label.classList.toggle("ok", rep.status === "verified");
+    label.classList.toggle("bad", rep.status === "diverged");
+    hint.textContent = rep.hint || "";
+    hint.classList.toggle("up", rep.status === "verified");
+  }
+  const host = document.getElementById("reconTables");
+  if (!host) return;
+  const cc = host.dataset.currency || "GBP";
+  const money = (v, c) => (v < 0 ? "\u2212" : "") + fmtMoneyMinor(v, c || cc); // a card's balance owed is negative
+  const name = (r) => `<td class="recon-name"><span class="account-dot" style="background:${esc(r.color || "var(--muted)")}"></span><span>${esc(r.name)}</span></td>`;
+  const day = (d) => `<span class="recon-sub">${esc(dayMonthYearJS(d))}</span>`;
+  const none = (cols, text) => `<td colspan="${cols}" class="recon-none">${text}</td>`;
+  const accounts = (rep.accounts || []).map((r) => `<tr>${name(r)}${!r.date ? none(3, `<button class="link" type="button" data-recon-record="${esc(r.id)}">Record a statement balance</button>`) : `
+      <td class="num">${money(r.value_minor, r.currency)}${day(r.date)}</td>
+      <td class="num recon-expected">${money(r.expected_minor, r.currency)}</td>
+      <td class="recon-status ${r.diff_minor ? "bad" : "ok"}">${r.diff_minor
+        ? `<svg class="icon"><use href="#i-alert"/></svg><span class="num">${money(Math.abs(r.diff_minor), r.currency)}</span> out`
+        : `<svg class="icon"><use href="#i-check"/></svg>Matches`}</td>`}</tr>`).join("");
+  const savings = (rep.savings || []).map((r) => `<tr>${name(r)}${!r.date ? none(2, "No balance recorded") : `
+      <td class="num">${money(r.value_minor, r.currency)}${day(r.date)}</td>
+      ${r.since
+        ? `<td class="num recon-growth ${r.growth_minor < 0 ? "neg" : r.growth_minor > 0 ? "pos" : ""}">${fmtMoneySigned(r.growth_minor, r.currency || cc)}<span class="recon-sub">since ${esc(dayMonthYearJS(r.since))}</span></td>`
+        : `<td class="recon-none">Starting balance</td>`}`}</tr>`).join("");
+  host.innerHTML = `
+    ${accounts ? `<div class="panel recon-panel">
+      <h3>Current and credit accounts</h3>
+      <table class="recon-table">
+        <thead><tr><th>Account</th><th class="num">Statement</th><th class="num recon-expected">Transactions say</th><th>Check</th></tr></thead>
+        <tbody>${accounts}</tbody>
+      </table></div>` : ""}
+    ${savings ? `<div class="panel recon-panel">
+      <h3>Savings and investments</h3>
+      <p class="muted recon-note">How much each balance changed beyond the transfers in and out: interest, returns or money from elsewhere.</p>
+      <table class="recon-table">
+        <thead><tr><th>Account</th><th class="num">Balance</th><th class="num">Returns and other</th></tr></thead>
+        <tbody>${savings}</tbody>
+      </table></div>` : ""}`;
+}
+
 function initHistoryTimeline() {
   const slider = document.getElementById("timelineSlider");
   if (!slider) return;
+  const reconHost = document.getElementById("reconTables");
+  if (reconHost) { try { renderRecon(JSON.parse(reconHost.dataset.recon || "{}")); } catch (e) {} }
   let months = [];
   try { months = JSON.parse(slider.dataset.months || "[]"); } catch (e) { months = []; }
   if (!months.length) months = (window.__TIMELINE_MONTHS__ || []);
@@ -5279,15 +5338,7 @@ function initHistoryTimeline() {
       if (bal) bal.textContent = fmtMoneyMinor(b.total_minor, b.currency);
       const count = document.getElementById("timelineTxCount");
       if (count) count.textContent = b.tx_count;
-      const recon = b.reconciled || {};
-      const reconLabel = document.getElementById("timelineReconLabel");
-      const reconHint = document.getElementById("timelineReconHint");
-      if (reconLabel && recon.label) {
-        reconLabel.textContent = recon.label;
-        reconLabel.classList.toggle("ok", recon.status === "verified");
-        reconHint.textContent = recon.hint || "";
-        reconHint.classList.toggle("up", recon.status === "verified");
-      }
+      if (b.reconciled) renderRecon(b.reconciled);
       const wrap = document.getElementById("timelineAccounts");
       if (wrap) {
         wrap.innerHTML = (b.accounts || []).map((a) => `
