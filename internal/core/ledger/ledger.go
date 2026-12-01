@@ -307,6 +307,58 @@ func (a *Account) Days() []Day {
 	return days
 }
 
+// Check is a recorded balance set against what the transactions say the
+// account held that day. Diff is the difference: for a savings account its
+// returns (interest, growth, money from outside) since the balance before;
+// for any other account a divergence to find. Since is the recorded or
+// opening balance it's measured from. A Start is the first value with no
+// opening balance before it: it says what the account began with, so
+// there's nothing to check it against.
+type Check struct {
+	Date        string
+	Value, Diff int64
+	Since       string
+	Start       bool
+}
+
+// Expected is what the transactions say the account held that day.
+func (c Check) Expected() int64 { return c.Value - c.Diff }
+
+// Checks are the account's recorded balances, oldest first, one a day (the
+// latest recorded that day), each set against its transactions.
+func (a *Account) Checks() []Check {
+	var out []Check
+	since := ""
+	if validDay(a.OpeningDate) {
+		since = a.OpeningDate
+	}
+	for _, d := range a.Days() {
+		v, ok := a.values[d.Date]
+		if !ok {
+			continue
+		}
+		c := Check{Date: d.Date, Value: v}
+		if len(out) == 0 && (a.OpeningDate == "" || a.OpeningDate > d.Date) {
+			c.Start = true
+		} else {
+			c.Diff, c.Since = d.Growth, since
+		}
+		out = append(out, c)
+		since = d.Date
+	}
+	return out
+}
+
+// CheckOn is the latest check on or before date.
+func (a *Account) CheckOn(date string) (Check, bool) {
+	cs := a.Checks()
+	i := sort.Search(len(cs), func(i int) bool { return cs[i].Date > date })
+	if i == 0 {
+		return Check{}, false
+	}
+	return cs[i-1], true
+}
+
 // BalanceOn is the account's balance at the end of date.
 func (a *Account) BalanceOn(date string) int64 {
 	days := a.Days()

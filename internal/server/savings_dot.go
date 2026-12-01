@@ -31,8 +31,9 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	type status struct {
-		Due  bool   `json:"due"`
-		Text string `json:"text"`
+		Due     bool            `json:"due"`
+		Text    string          `json:"text"`
+		Returns *savingsReturns `json:"returns"`
 	}
 	accounts := map[string]status{}
 	due := 0
@@ -40,7 +41,7 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 		if st.Account.Type != "savings" {
 			continue
 		}
-		accounts[st.Account.ID] = status{Due: st.Due, Text: balanceAge(st)}
+		accounts[st.Account.ID] = status{Due: st.Due, Text: balanceAge(st), Returns: returnsOf(st.Account, a.Settings.Get().Currency)}
 		if st.Due {
 			due++
 		}

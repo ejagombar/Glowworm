@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -14,7 +15,6 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core"
 	"github.com/ejagombar/Glowworm/internal/core/accounts"
 	"github.com/ejagombar/Glowworm/internal/core/audit"
-	"github.com/ejagombar/Glowworm/internal/core/balances"
 	"github.com/ejagombar/Glowworm/internal/core/ledger"
 	"github.com/ejagombar/Glowworm/internal/core/periods"
 	"github.com/ejagombar/Glowworm/internal/core/query"
@@ -680,8 +680,10 @@ func (a *App) handleTransactionsRows(w http.ResponseWriter, r *http.Request) err
 // and how up to date its balance is.
 type savingsCard struct {
 	*accountCard
-	Card        *accountCard      // the same, for the balance panel template
-	Vals        []*core.Valuation // its recorded balances, newest first
+	Card        *accountCard        // the same, for the balance panel template
+	Vals        []*core.Valuation   // its recorded balances, newest first
+	Diffs       map[string]*valDiff // how each balance's check reads, by id
+	Returns     *savingsReturns
 	StatusText  string
 	Due         bool
 	NeverValued bool
@@ -718,11 +720,14 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 			return vals[i].Date+vals[i].CreatedAt > vals[j].Date+vals[j].CreatedAt
 		})
 		sc.Vals = vals
-		if acc := book.Account(c.ID); acc != nil {
+		acc := book.Account(c.ID)
+		if acc != nil {
 			st := book.Status(acc)
 			sc.Due, sc.NeverValued = st.Due, st.DaysSince < 0
 			sc.StatusText = balanceAge(st)
 		}
+		sc.Diffs = valuationDiffs(acc, vals, c.Type, base.Currency)
+		sc.Returns = returnsOf(acc, base.Currency)
 		saving = append(saving, sc)
 	}
 	return a.Render.Render(w, "savings", struct {
@@ -849,7 +854,7 @@ func (a *App) historyData(base *viewBase, filter string, show int, timeline bool
 			return nil, err
 		}
 		series = seriesJSON(labels, values)
-		recon = a.reconcile(a.Clock.Today())
+		recon = a.reconcile(context.Background(), a.Clock.Today())
 	}
 	importAccounts, err := a.Accounts.List(nil)
 	if err != nil {
@@ -921,19 +926,16 @@ func (a *App) historyData(base *viewBase, filter string, show int, timeline bool
 	return data, nil
 }
 
-// reconReport checks each account's latest recorded balance on or before a
-// date against what its transactions say it should be. A debit or credit
-// account that disagrees has a missing, duplicate or wrong transaction. A
-// savings account's deposits arrive as linked transfers, so what's left of
-// its change since its last value is returns or money from outside; that's
-// shown, but it's not a divergence.
+// reconReport checks each current and credit account's latest recorded
+// balance on or before a date against what its transactions say it should
+// be: one that disagrees has a missing, duplicate or wrong transaction.
+// (Savings accounts are expected to differ, by their returns: the Savings
+// page shows those, from the same ledger checks.)
 type reconReport struct {
-	Status string `json:"status"` // verified, diverged or unverified
-	Label  string `json:"label"`
-	Hint   string `json:"hint"`
-	// Current and credit accounts, then savings, every account listed.
+	Status   string     `json:"status"` // verified, diverged or unverified
+	Label    string     `json:"label"`
+	Hint     string     `json:"hint"`
 	Accounts []reconRow `json:"accounts"`
-	Savings  []reconRow `json:"savings"`
 }
 
 type reconRow struct {
@@ -942,100 +944,63 @@ type reconRow struct {
 	Color    string `json:"color"`
 	Currency string `json:"currency"`
 	// The latest recorded balance on or before the date; "" when none.
-	Date  string `json:"date,omitempty"`
-	Value int64  `json:"value_minor"`
-	// Current and credit: what the transactions say, and the difference.
-	Expected int64 `json:"expected_minor"`
-	Diff     int64 `json:"diff_minor"`
-	// Savings: the value or opening balance it's compared with ("" for a
-	// first value, which is just the start), and the change from returns.
-	Since  string `json:"since,omitempty"`
-	Growth int64  `json:"growth_minor"`
+	Date     string `json:"date,omitempty"`
+	Value    int64  `json:"value_minor"`
+	Expected int64  `json:"expected_minor"`
+	Diff     int64  `json:"diff_minor"`
+	// Start: the account's first balance, with no opening balance before
+	// it, so nothing to check it against.
+	Start bool `json:"start,omitempty"`
 }
 
-func (a *App) reconcile(date string) reconReport {
-	rep := reconReport{Status: "unverified", Label: "Unverified", Hint: "No statement balances recorded yet.",
-		Accounts: []reconRow{}, Savings: []reconRow{}}
-	type acct struct {
-		reconRow
-		typ, openingDate string
-	}
-	rows, err := a.DB.Query(`SELECT id, name, COALESCE(color, ''), type, COALESCE(currency, ''), COALESCE(opening_balance_date, '')
-		FROM accounts WHERE deleted_at IS NULL ORDER BY CASE type WHEN 'debit' THEN 0 WHEN 'credit' THEN 1 ELSE 2 END, created_at, id`)
+func (a *App) reconcile(ctx context.Context, date string) reconReport {
+	rep := reconReport{Status: "unverified", Label: "Unverified", Hint: "No statement balances recorded yet.", Accounts: []reconRow{}}
+	book, err := a.book(ctx)
 	if err != nil {
 		return rep
 	}
-	var all []acct
+	rows, err := a.DB.QueryContext(ctx, `SELECT id, name, COALESCE(color, ''), COALESCE(currency, '') FROM accounts
+		WHERE deleted_at IS NULL AND type <> 'savings' ORDER BY CASE type WHEN 'debit' THEN 0 ELSE 1 END, created_at, id`)
+	if err != nil {
+		return rep
+	}
+	defer rows.Close()
+	var diverged, matched []string
 	for rows.Next() {
-		var c acct
-		if err := rows.Scan(&c.ID, &c.Name, &c.Color, &c.typ, &c.Currency, &c.openingDate); err != nil {
-			rows.Close()
+		var r reconRow
+		if err := rows.Scan(&r.ID, &r.Name, &r.Color, &r.Currency); err != nil {
 			return rep
 		}
-		all = append(all, c)
-	}
-	rows.Close()
-	var diverged, matched []string
-	for _, c := range all {
-		if c.Currency == "" {
-			c.Currency = a.Settings.Get().Currency
+		if r.Currency == "" {
+			r.Currency = a.Settings.Get().Currency
 		}
-		r := c.reconRow
-		var valID, created string
-		err := a.DB.QueryRow(`SELECT id, value_minor, date, created_at FROM valuations
-			WHERE account_id = ? AND deleted_at IS NULL AND date <= ? ORDER BY date DESC, created_at DESC LIMIT 1`, c.ID, date).
-			Scan(&valID, &r.Value, &r.Date, &created)
-		if err == nil {
-			if expected, err := balances.Expected(a.DB.DB, c.ID, r.Date, valID); err == nil {
-				r.Expected, r.Diff = expected, r.Value-expected
-			} else {
-				r.Date = ""
-			}
-		}
-		if c.typ == core.AccountSavings {
-			if r.Date != "" {
-				// What it's compared with: the value before, else the opening
-				// balance. With neither, a first value is the starting point.
-				var prev string
-				_ = a.DB.QueryRow(`SELECT date FROM valuations WHERE account_id = ? AND deleted_at IS NULL AND id <> ?
-					AND (date < ? OR (date = ? AND created_at < ?)) ORDER BY date DESC, created_at DESC LIMIT 1`,
-					c.ID, valID, r.Date, r.Date, created).Scan(&prev)
-				if prev == "" && c.openingDate != "" && c.openingDate <= r.Date {
-					prev = c.openingDate
-				}
-				if prev != "" {
-					r.Since, r.Growth = prev, r.Diff
+		if acc := book.Account(r.ID); acc != nil {
+			if c, ok := acc.CheckOn(date); ok {
+				r.Date, r.Value, r.Expected, r.Diff, r.Start = c.Date, c.Value, c.Expected(), c.Diff, c.Start
+				switch {
+				case c.Start:
+				case c.Diff != 0:
+					diverged = append(diverged, r.Name)
+				default:
+					matched = append(matched, r.Name)
 				}
 			}
-			rep.Savings = append(rep.Savings, r)
-			continue
 		}
 		rep.Accounts = append(rep.Accounts, r)
-		switch {
-		case r.Date == "":
-		case r.Diff != 0:
-			diverged = append(diverged, r.Name)
-		default:
-			matched = append(matched, r.Name)
-		}
 	}
-	checked := len(diverged) + len(matched)
-	switch {
-	case len(diverged) > 0:
+	switch checked := len(diverged) + len(matched); {
+	case len(diverged) == 1:
 		rep.Status, rep.Label = "diverged", "1 divergence"
-		if len(diverged) > 1 {
-			rep.Label = fmt.Sprintf("%d divergences", len(diverged))
-		}
+		rep.Hint = diverged[0] + " differs from its transactions. Look for a missing, duplicate or wrong transaction."
+	case len(diverged) > 1:
+		rep.Status, rep.Label = "diverged", fmt.Sprintf("%d divergences", len(diverged))
 		rep.Hint = joinNames(diverged) + " differ from their transactions. Look for a missing, duplicate or wrong transaction."
-		if len(diverged) == 1 {
-			rep.Hint = diverged[0] + " differs from its transactions. Look for a missing, duplicate or wrong transaction."
-		}
+	case checked == len(rep.Accounts) && checked > 0:
+		rep.Status, rep.Label = "verified", "In sync"
+		rep.Hint = "Every current and credit account matches its statement."
 	case checked > 0:
 		rep.Status, rep.Label = "verified", "In sync"
 		rep.Hint = fmt.Sprintf("%d of %d current and credit accounts match their statements.", checked, len(rep.Accounts))
-		if checked == len(rep.Accounts) {
-			rep.Hint = "Every current and credit account matches its statement."
-		}
 	}
 	return rep
 }

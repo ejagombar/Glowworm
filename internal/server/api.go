@@ -307,11 +307,21 @@ func (a *App) apiAccountDelete(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) apiValuationsList(w http.ResponseWriter, r *http.Request) error {
-	vals, err := a.Accounts.Valuations(r.PathValue("id"))
+	id := r.PathValue("id")
+	vals, err := a.Accounts.Valuations(id)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, map[string]any{"items": vals})
+	acct, err := a.Accounts.Get(id)
+	if err != nil {
+		return err
+	}
+	book, err := a.book(r.Context())
+	if err != nil {
+		return err
+	}
+	diffs := valuationDiffs(book.Account(id), vals, acct.Type, a.Settings.Get().Currency)
+	writeJSON(w, map[string]any{"items": vals, "diffs": diffs})
 	return nil
 }
 
@@ -934,7 +944,7 @@ func (a *App) apiSnapshot(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, map[string]any{
 		"date": date, "accounts": items, "total_minor": total,
 		"currency": a.Settings.Get().Currency, "tx_count": txCount,
-		"reconciled": a.reconcile(date),
+		"reconciled": a.reconcile(r.Context(), date),
 	})
 	return nil
 }

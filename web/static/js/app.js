@@ -3321,6 +3321,14 @@ function refreshSavingsStatus() {
       if (!age) return;
       age.classList.toggle("due", a.due);
       age.innerHTML = (a.due ? '<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>' : "") + esc(a.text);
+      const ret = card.querySelector("[data-savings-returns]");
+      if (ret) {
+        const r = a.returns;
+        ret.hidden = !r;
+        const dd = (v, cls, since) => `<dd><span class="${esc(cls)}">${esc(v)}</span> <span class="muted">since ${esc(since)}</span></dd>`;
+        ret.innerHTML = !r ? "" : `<div><dt>Returns at last update</dt>${dd(r.latest, r.latest_class, r.latest_since)}</div>`
+          + (r.total ? `<div><dt>Returns in all</dt>${dd(r.total, r.total_class, r.total_since)}</div>` : "");
+      }
     });
     const n = st.due || 0;
     const tab = document.querySelector('.tabnav a[href="/savings"]');
@@ -3364,11 +3372,13 @@ function initBalancePanel(root, onChange) {
       q("asof").hidden = !items.length;
       q("history").hidden = !items.length;
       q("count").textContent = items.length ? `(${items.length})` : "";
-      list.innerHTML = items.map((v) => `<li data-valuation-id="${esc(v.id)}">
+      const diffs = b.diffs || {};
+      list.innerHTML = items.map((v) => { const d = diffs[v.id]; return `<li data-valuation-id="${esc(v.id)}">
           <span class="valuation-date">${esc(dayMonthYearJS(v.date))}</span>
           <span class="valuation-value">${esc(shown(v.value_minor))}</span>
+          ${d ? `<span class="valuation-diff ${esc(d.class)}" title="${esc(d.title)}">${esc(d.text)}</span>` : '<span class="valuation-diff"></span>'}
           <button type="button" class="widget-btn" data-valuation-delete title="Delete" aria-label="Delete"><svg class="icon"><use href="#i-close"/></svg></button>
-        </li>`).join("");
+        </li>`; }).join("");
     }).catch(() => {});
   };
   list.addEventListener("click", (e) => {
@@ -5254,8 +5264,8 @@ window.addEventListener("resize", () => {
 
 // History: the Reconciled card and the statement checks under it, for the
 // timeline's date. Current and credit accounts should match their
-// statements to the penny; savings accounts are expected to move with
-// returns, so their change is just shown.
+// statements to the penny. (Savings accounts are expected to differ, by
+// their returns: the Savings page shows those.)
 function renderRecon(rep) {
   const label = document.getElementById("timelineReconLabel");
   const hint = document.getElementById("timelineReconHint");
@@ -5273,30 +5283,18 @@ function renderRecon(rep) {
   const name = (r) => `<td class="recon-name"><span class="account-dot" style="background:${esc(r.color || "var(--muted)")}"></span><span>${esc(r.name)}</span></td>`;
   const day = (d) => `<span class="recon-sub">${esc(dayMonthYearJS(d))}</span>`;
   const none = (cols, text) => `<td colspan="${cols}" class="recon-none">${text}</td>`;
-  const accounts = (rep.accounts || []).map((r) => `<tr>${name(r)}${!r.date ? none(3, `<button class="link" type="button" data-recon-record="${esc(r.id)}">Record a statement balance</button>`) : `
+  const accounts = (rep.accounts || []).map((r) => `<tr>${name(r)}${!r.date ? none(3, `<button class="link" type="button" data-recon-record="${esc(r.id)}">Record a statement balance</button>`)
+    : r.start ? `<td class="num">${money(r.value_minor, r.currency)}${day(r.date)}</td>${none(2, "First balance: nothing before it to check against")}` : `
       <td class="num">${money(r.value_minor, r.currency)}${day(r.date)}</td>
       <td class="num recon-expected">${money(r.expected_minor, r.currency)}</td>
       <td class="recon-status ${r.diff_minor ? "bad" : "ok"}">${r.diff_minor
         ? `<svg class="icon"><use href="#i-alert"/></svg><span class="num">${money(Math.abs(r.diff_minor), r.currency)}</span> out`
         : `<svg class="icon"><use href="#i-check"/></svg>Matches`}</td>`}</tr>`).join("");
-  const savings = (rep.savings || []).map((r) => `<tr>${name(r)}${!r.date ? none(2, "No balance recorded") : `
-      <td class="num">${money(r.value_minor, r.currency)}${day(r.date)}</td>
-      ${r.since
-        ? `<td class="num recon-growth ${r.growth_minor < 0 ? "neg" : r.growth_minor > 0 ? "pos" : ""}">${fmtMoneySigned(r.growth_minor, r.currency || cc)}<span class="recon-sub">since ${esc(dayMonthYearJS(r.since))}</span></td>`
-        : `<td class="recon-none">Starting balance</td>`}`}</tr>`).join("");
   host.innerHTML = `
     ${accounts ? `<div class="panel recon-panel">
-      <h3>Current and credit accounts</h3>
       <table class="recon-table">
         <thead><tr><th>Account</th><th class="num">Statement</th><th class="num recon-expected">Transactions say</th><th>Check</th></tr></thead>
         <tbody>${accounts}</tbody>
-      </table></div>` : ""}
-    ${savings ? `<div class="panel recon-panel">
-      <h3>Savings and investments</h3>
-      <p class="muted recon-note">How much each balance changed beyond the transfers in and out: interest, returns or money from elsewhere.</p>
-      <table class="recon-table">
-        <thead><tr><th>Account</th><th class="num">Balance</th><th class="num">Returns and other</th></tr></thead>
-        <tbody>${savings}</tbody>
       </table></div>` : ""}`;
 }
 

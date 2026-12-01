@@ -306,6 +306,8 @@ body.privacy .account-row p:not(.no-blur):not(:empty),
 body.privacy .settings-account-balance:not(.no-blur):not(:empty),
 body.privacy .settings-account-opening:not(.no-blur):not(:empty),
 body.privacy .valuation-value:not(.no-blur):not(:empty),
+body.privacy .valuation-diff:not(.no-blur):not(:empty),
+body.privacy .savings-returns dd span:first-child:not(.no-blur):not(:empty),
 body.privacy .balance-panel-now:not(.no-blur):not(:empty),
 body.privacy .valuation-compare:not(.no-blur):not(:empty),
 body.privacy .table-widget td.num:not(.no-blur):not(:empty),
@@ -325,6 +327,8 @@ body.privacy .account-row p:not(.no-blur):not(:empty) *,
 body.privacy .settings-account-balance:not(.no-blur):not(:empty) *,
 body.privacy .settings-account-opening:not(.no-blur):not(:empty) *,
 body.privacy .valuation-value:not(.no-blur):not(:empty) *,
+body.privacy .valuation-diff:not(.no-blur):not(:empty) *,
+body.privacy .savings-returns dd span:first-child:not(.no-blur):not(:empty) *,
 body.privacy .balance-panel-now:not(.no-blur):not(:empty) *,
 body.privacy .valuation-compare:not(.no-blur):not(:empty) *,
 body.privacy .table-widget td.num:not(.no-blur):not(:empty) *,
@@ -342,6 +346,8 @@ body.privacy .account-row p:not(.no-blur):not(:empty)::after,
 body.privacy .settings-account-balance:not(.no-blur):not(:empty)::after,
 body.privacy .settings-account-opening:not(.no-blur):not(:empty)::after,
 body.privacy .valuation-value:not(.no-blur):not(:empty)::after,
+body.privacy .valuation-diff:not(.no-blur):not(:empty)::after,
+body.privacy .savings-returns dd span:first-child:not(.no-blur):not(:empty)::after,
 body.privacy .balance-panel-now:not(.no-blur):not(:empty)::after,
 body.privacy .valuation-compare:not(.no-blur):not(:empty)::after,
 body.privacy .table-widget td.num:not(.no-blur):not(:empty)::after,
@@ -1382,6 +1388,9 @@ textarea.field { display: block; resize: vertical; min-height: 64px; line-height
 .valuation-list li + li { border-top: 1px solid var(--line); }
 .valuation-date { color: var(--muted); min-width: 96px; }
 .valuation-value { flex: 1; font-family: var(--mono); }
+.valuation-diff { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.valuation-diff.pos, .valuation-diff.ok { color: var(--primary); }
+.valuation-diff.neg, .valuation-diff.bad { color: var(--danger); }
 .setting-block {
   grid-column: span 4;
   background: var(--surface);
@@ -2462,3 +2471,13 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
   .recon-table .recon-expected { display: none; }
   .recon-table th, .recon-table td { padding: 7px 5px; }
 }
+
+/* Savings: what the balances say an account has made beyond transfers. */
+.savings-returns { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 2px 0 12px; }
+.savings-returns div { display: flex; flex-direction: column; gap: 1px; }
+.savings-returns dt { font-size: 11px; color: var(--muted); }
+.savings-returns dd { margin: 0; font-size: 13px; }
+.savings-returns dd span:first-child { font-family: var(--mono); }
+.savings-returns dd .muted { font-size: 12px; }
+.savings-returns .pos { color: var(--primary); }
+.savings-returns .neg { color: var(--danger); }

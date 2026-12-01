@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -224,12 +225,12 @@ func TestBalanceScopeSeriesSplitsSavings(t *testing.T) {
 }
 
 // A debit statement balance is checked against the transactions up to its
-// day; a savings account's change since its last value is reported as
-// returns, never as a divergence, and its first value is just a start.
-// Every account gets a row, in its table.
+// day. Savings accounts aren't listed: they're expected to differ, by their
+// returns, which the Savings page shows. Every other account gets a row.
 func TestReconcile(t *testing.T) {
 	db := newSeriesTestDB(t)
 	a := &App{DB: db, Clock: clock.New("UTC")}
+	ctx := context.Background()
 	insertAccount(t, db, "Chase", 1000, "2024-01-01")
 	insertAccount(t, db, "ISA", 0, nil)
 	if _, err := db.Exec(`UPDATE accounts SET type = 'savings' WHERE id = 'ISA'`); err != nil {
@@ -237,36 +238,32 @@ func TestReconcile(t *testing.T) {
 	}
 	insertTx(t, db, "t1", "Chase", "2024-02-01", -200)
 
-	rep := a.reconcile("2024-12-31")
-	if rep.Status != "unverified" || len(rep.Accounts) != 1 || len(rep.Savings) != 1 || rep.Accounts[0].Date != "" {
+	rep := a.reconcile(ctx, "2024-12-31")
+	if rep.Status != "unverified" || len(rep.Accounts) != 1 || rep.Accounts[0].Name != "Chase" || rep.Accounts[0].Date != "" {
 		t.Fatalf("no values: %+v", rep)
 	}
 	insertValuation(t, db, "s1", "ISA", "2024-01-10", 500000, "2024-01-10T00:00:00Z")
-	if rep := a.reconcile("2024-12-31"); rep.Status != "unverified" || rep.Savings[0].Date != "2024-01-10" || rep.Savings[0].Since != "" {
-		t.Fatalf("first savings value is a start: %+v", rep.Savings[0])
+	insertValuation(t, db, "s2", "ISA", "2024-06-01", 512000, "2024-06-01T00:00:00Z")
+	if rep := a.reconcile(ctx, "2024-12-31"); rep.Status != "unverified" || len(rep.Accounts) != 1 {
+		t.Fatalf("savings values don't count: %+v", rep)
 	}
 	insertValuation(t, db, "c1", "Chase", "2024-02-01", 800, "2024-02-02T00:00:00Z")
-	if rep := a.reconcile("2024-12-31"); rep.Status != "verified" || rep.Label != "In sync" || rep.Accounts[0].Diff != 0 {
+	if rep := a.reconcile(ctx, "2024-12-31"); rep.Status != "verified" || rep.Label != "In sync" || rep.Accounts[0].Diff != 0 {
 		t.Fatalf("matching statement: %+v", rep)
 	}
 	insertValuation(t, db, "c2", "Chase", "2024-03-01", 750, "2024-03-02T00:00:00Z")
-	rep = a.reconcile("2024-12-31")
+	rep = a.reconcile(ctx, "2024-12-31")
 	if c := rep.Accounts[0]; rep.Status != "diverged" || rep.Label != "1 divergence" || !strings.Contains(rep.Hint, "Chase") ||
 		c.Date != "2024-03-01" || c.Value != 750 || c.Expected != 800 || c.Diff != -50 {
 		t.Fatalf("short statement: %+v", rep)
 	}
 	// The missing transaction turns up: the same statement now matches.
 	insertTx(t, db, "t2", "Chase", "2024-02-20", -50)
-	if rep := a.reconcile("2024-12-31"); rep.Status != "verified" {
+	if rep := a.reconcile(ctx, "2024-12-31"); rep.Status != "verified" {
 		t.Fatalf("after the missing transaction: %+v", rep)
 	}
 	// Before the statement, the earlier check is the one that counts.
-	if rep := a.reconcile("2024-02-15"); rep.Status != "verified" || rep.Accounts[0].Date != "2024-02-01" {
+	if rep := a.reconcile(ctx, "2024-02-15"); rep.Status != "verified" || rep.Accounts[0].Date != "2024-02-01" {
 		t.Fatalf("on 15 Feb: %+v", rep)
-	}
-	insertValuation(t, db, "s2", "ISA", "2024-06-01", 512000, "2024-06-01T00:00:00Z")
-	rep = a.reconcile("2024-12-31")
-	if s := rep.Savings[0]; rep.Status != "verified" || s.Since != "2024-01-10" || s.Growth != 12000 || s.Value != 512000 {
-		t.Fatalf("savings growth: %+v", rep)
 	}
 }
