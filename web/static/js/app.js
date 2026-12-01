@@ -832,6 +832,53 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 })();
 
+// The home screen app on iOS starts below the status bar, but coming back
+// to it iOS sometimes runs the page up behind the bar (its height becomes
+// the whole screen's), and the bar covers the masthead's top row. When
+// that happens and iOS doesn't report the bar as a safe area, set
+// --status-gap to the bar's height, as measured while things were right,
+// so the app's frame keeps clear of it (styles.css, .app.shell).
+(() => {
+  const ios = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+  if (!ios || !standalone) return;
+  const KEY = "glowworm-status-bar";
+  const root = document.documentElement;
+  const portrait = window.matchMedia("(orientation: portrait)");
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top)";
+  const check = () => {
+    if (!document.body) return;
+    if (!probe.isConnected) document.body.appendChild(probe);
+    const inset = parseFloat(getComputedStyle(probe).paddingTop) || 0;
+    // iOS keeps screen.height the portrait height whichever way it's held.
+    const screenH = Math.max(screen.width, screen.height);
+    const h = window.innerHeight;
+    let gap = 0;
+    if (portrait.matches && inset === 0) {
+      if (h < screenH - 10) {
+        // As it should be: the gap is the status bar's height.
+        const bar = screenH - h;
+        if (bar > 10 && bar < 80) { try { localStorage.setItem(KEY, String(bar)); } catch (e) {} }
+      } else {
+        // Run up behind the bar.
+        let bar = 0;
+        try { bar = Number(localStorage.getItem(KEY)) || 0; } catch (e) {}
+        gap = bar || 54;
+      }
+    }
+    if (gap) root.style.setProperty("--status-gap", gap + "px");
+    else root.style.removeProperty("--status-gap");
+  };
+  const soon = () => { check(); setTimeout(check, 300); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", soon);
+  else soon();
+  window.addEventListener("resize", check);
+  window.addEventListener("pageshow", soon);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) soon(); });
+  portrait.addEventListener("change", soon);
+})();
+
 // ---- Passkeys. The server sends WebAuthn options as JSON with
 // binary fields in base64url; the browser wants ArrayBuffers, and back.
 const passkeys = (() => {

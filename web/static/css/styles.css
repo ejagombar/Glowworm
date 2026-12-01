@@ -187,6 +187,14 @@ html:has(.app.shell), html:has(.app.shell) body { overflow: hidden; }
   left: env(safe-area-inset-left); right: env(safe-area-inset-right);
   height: var(--app-h); min-height: 0;
   display: flex; flex-direction: column;
+  /* Clear of the status bar. Normally the home screen app starts below it
+     and this is 0, but coming back to it iOS sometimes runs the page up
+     behind the status bar, which then covers the masthead's top row.
+     --status-gap is app.js's measure of that, for when iOS doesn't report
+     it as a safe area. The band shows the masthead's colour, like the bar. */
+  --status-band: max(env(safe-area-inset-top), var(--status-gap, 0px));
+  padding-top: var(--status-band);
+  background: linear-gradient(var(--surface), var(--surface)) top / 100% var(--status-band) no-repeat;
 }
 .app.shell > .main { flex: 1; min-height: 0; overflow-x: clip; } /* a page swiped sideways stays inside it */
 .app.shell .masthead, .app.shell > .conn-banner { flex: none; }
