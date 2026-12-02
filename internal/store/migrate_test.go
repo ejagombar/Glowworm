@@ -88,3 +88,64 @@ func TestMigration2KindKeepsExistingRows(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Databases at migration 2 gain the holdings tables; their transactions
+// and staged rows keep everything, with no investment.
+func TestMigration3HoldingsKeepsExistingRows(t *testing.T) {
+	path := t.TempDir() + "/old.db"
+	openAt(t, path, 2)
+	raw, err := sql.Open("sqlite", sqliteDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO accounts (id, name, type, color, currency, created_at, updated_at) VALUES ('a1','ISA','savings','#000','GBP','t','t')`,
+		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, dedupe_hash, created_at, updated_at)
+			VALUES ('t1','a1','2026-06-01','Trust',1234,'GBP','income','dividend','h','t','t')`,
+		`INSERT INTO import_batches (id, filename, size_bytes, sha256, mime, status, created_at)
+			VALUES ('b1','f.csv',1,'x','csv','awaiting_review','t')`,
+		`INSERT INTO import_staging (id, batch_id, line_no, date, description, amount_minor, currency, kind, created_at)
+			VALUES ('s1','b1',2,'2026-06-01','Top up',500,'GBP','deposit','t')`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatalf("%.40s: %v", q, err)
+		}
+	}
+	_ = raw.Close()
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var kind string
+	var inst sql.NullString
+	if err := db.QueryRow(`SELECT kind, instrument_id FROM transactions WHERE id = 't1'`).Scan(&kind, &inst); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "dividend" || inst.Valid {
+		t.Errorf("transaction after upgrade: kind %q, instrument %v", kind, inst)
+	}
+	var holding string
+	if err := db.QueryRow(`SELECT kind, holding FROM import_staging WHERE id = 's1'`).Scan(&kind, &holding); err != nil || kind != "deposit" || holding != "" {
+		t.Errorf("staged row after upgrade: %q %q %v", kind, holding, err)
+	}
+	var before, after int
+	_ = db.QueryRow(`SELECT n FROM ledger_version`).Scan(&before)
+	for _, q := range []string{
+		`INSERT INTO instruments (id, name, created_at, updated_at) VALUES ('i1','Trust','t','t')`,
+		`INSERT INTO holding_events (id, account_id, instrument_id, date, type, quantity, amount_minor, source, created_at, updated_at)
+			VALUES ('h1','a1','i1','2026-06-01','holding',1000000000,50000,'manual','t','t')`,
+		`INSERT INTO instrument_prices (id, instrument_id, date, price, currency, source, created_at)
+			VALUES ('p1','i1','2026-06-01','5.10','GBP','manual','t')`,
+		`UPDATE transactions SET instrument_id = 'i1' WHERE id = 't1'`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.40s: %v", q, err)
+		}
+	}
+	_ = db.QueryRow(`SELECT n FROM ledger_version`).Scan(&after)
+	if after-before != 4 {
+		t.Errorf("ledger version moved %d times, want 4", after-before)
+	}
+}

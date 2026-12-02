@@ -135,11 +135,13 @@ type Transaction struct {
 	// Kind is what the transaction is beyond its type, read from a
 	// statement's activity type: KindDividend, KindInterest, KindFee or ""
 	// for an ordinary one.
-	Kind       string  `json:"kind,omitempty"`
-	DedupeHash string  `json:"-"`
-	CreatedAt  string  `json:"created_at"`
-	UpdatedAt  string  `json:"updated_at"`
-	DeletedAt  *string `json:"-"`
+	Kind string `json:"kind,omitempty"`
+	// InstrumentID is the investment a dividend came from.
+	InstrumentID *string `json:"instrument_id,omitempty"`
+	DedupeHash   string  `json:"-"`
+	CreatedAt    string  `json:"created_at"`
+	UpdatedAt    string  `json:"updated_at"`
+	DeletedAt    *string `json:"-"`
 
 	Category        *Category `json:"category,omitempty"`
 	Account         *Account  `json:"account,omitempty"`
