@@ -1,0 +1,54 @@
+{{/* A savings account's holdings (server/savings_holdings.go), with the
+     forms to record a holding and set a price. The Savings card shows it,
+     and the page swaps in a fresh copy from /api/v1/savings/status after a
+     change. Wired up by the holdings handlers in app.js. */}}
+{{define "savings-holdings"}}
+{{if .Rows}}
+<table class="holdings-table">
+  <thead><tr><th scope="col">Investment</th><th scope="col" class="num">Value</th><th scope="col" class="num">Gain</th></tr></thead>
+  <tbody>{{range .Rows}}
+    <tr data-instrument-id="{{.InstrumentID}}">
+      <th scope="row"><span class="holding-name">{{.Name}}</span><span class="holding-detail muted">{{.Detail}}</span></th>
+      <td class="num">{{.Value}}</td>
+      <td class="num{{with .Gain}} {{.Class}}{{end}}"{{with .Gain}} title="{{.Title}}"{{end}}>{{with .Gain}}{{.Text}}{{else}}—{{end}}</td>
+    </tr>{{end}}
+    {{if .Total}}<tr class="total"><th scope="row">Total</th><td class="num">{{.Total}}</td><td class="num{{with .TotalGain}} {{.Class}}{{end}}">{{with .TotalGain}}{{.Text}}{{end}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{end}}
+<div class="holding-actions">
+  <details class="holding-form-wrap">
+    <summary>Record a holding</summary>
+    <form class="holding-form" data-holding-form="record">
+      <input class="field" name="name" list="holdingNames-{{.AccountID}}" autocomplete="off" required placeholder="Investment, e.g. Global Index Fund" aria-label="Investment name" />
+      <datalist id="holdingNames-{{.AccountID}}">{{range .Known}}<option value="{{.}}"></option>{{end}}</datalist>
+      <div class="holding-form-row">
+        <input class="field" name="isin" autocomplete="off" placeholder="ISIN (optional)" aria-label="ISIN" />
+        <input class="field" name="ticker" autocomplete="off" placeholder="Ticker (optional)" aria-label="Ticker" />
+      </div>
+      <div class="holding-form-row">
+        <input class="field" name="quantity" inputmode="decimal" autocomplete="off" required placeholder="Units held" aria-label="Units held" />
+        <div class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="cost" data-money inputmode="decimal" autocomplete="off" placeholder="Cost (optional)" aria-label="What they cost in all" /></div>
+      </div>
+      <div class="holding-form-row">
+        <input class="field" name="date" type="date" aria-label="Held on" />
+        <button class="btn btn-primary" type="submit">Record</button>
+      </div>
+      <p class="field-hint">What a statement shows on a day. It replaces the units worked out from buys and sells up to then.</p>
+    </form>
+  </details>
+  {{if .Rows}}
+  <details class="holding-form-wrap">
+    <summary>Set a price</summary>
+    <form class="holding-form" data-holding-form="price">
+      <select class="field" name="instrument" aria-label="Investment">{{range .Rows}}<option value="{{.InstrumentID}}">{{.Name}}</option>{{end}}</select>
+      <div class="holding-form-row">
+        <div class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="price" inputmode="decimal" autocomplete="off" required placeholder="Price per unit" aria-label="Price per unit" /></div>
+        <input class="field" name="date" type="date" aria-label="Price on" />
+      </div>
+      <button class="btn btn-primary" type="submit">Set price</button>
+    </form>
+  </details>
+  {{end}}
+</div>
+{{end}}

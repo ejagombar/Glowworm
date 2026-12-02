@@ -3374,6 +3374,15 @@ function refreshSavingsStatus() {
         ret.hidden = !a.returns_html;
         ret.innerHTML = a.returns_html || "";
       }
+      const hold = card.querySelector("[data-savings-holdings]");
+      if (hold && a.holdings_html !== undefined) {
+        // Rendered by the server too (frag_savings_holdings.html); a form
+        // that was open stays open.
+        const open = [...hold.querySelectorAll("details")].map((d) => d.open);
+        hold.innerHTML = a.holdings_html;
+        hold.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
+        initHoldingForms(hold);
+      }
     });
     const n = st.due || 0;
     const tab = document.querySelector('.tabnav a[href="/savings"]');
@@ -3392,6 +3401,46 @@ function refreshSavingsStatus() {
     if ("setAppBadge" in navigator && window.isSecureContext) (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
   }).catch(() => {});
 }
+
+// A savings card's holdings (frag_savings_holdings.html): record how many
+// units of an investment are held on a day, or set an investment's price.
+// Either is logged and can be undone from History.
+function initHoldingForms(root) {
+  root.querySelectorAll('[data-holding-form] input[type="date"]').forEach((d) => {
+    if (!d.value) d.value = localISODate();
+    d.max = localISODate();
+  });
+}
+
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-holding-form]");
+  if (!form) return;
+  e.preventDefault();
+  const id = form.closest("[data-savings-holdings]").dataset.accountId;
+  const f = (n) => (form.elements[n] ? form.elements[n].value.trim() : "");
+  let url, body, done;
+  if (form.dataset.holdingForm === "record") {
+    url = `/api/v1/accounts/${id}/holdings`;
+    body = { name: f("name"), isin: f("isin"), ticker: f("ticker"), quantity: f("quantity").replace(/,/g, ""), cost: f("cost").replace(/,/g, ""), date: f("date") };
+    done = "Holding recorded";
+  } else {
+    url = `/api/v1/accounts/${id}/instruments/${encodeURIComponent(f("instrument"))}/prices`;
+    body = { price: f("price").replace(/,/g, ""), date: f("date") };
+    done = "Price set";
+  }
+  const btn = form.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+    body: JSON.stringify(body),
+  }).then(async (r) => {
+    if (!r.ok) { toast(await apiErrorText(r, "Could not save that")); return; }
+    toast(done);
+    form.closest("details").open = false;
+    refreshSavingsStatus();
+  }).catch(() => toast("Could not save that")).finally(() => { btn.disabled = false; });
+});
 
 // A balance panel (frag_balance_panel.html) records an account's balance on
 // a day: a savings account's value on the Savings tab, or the balance a bank
@@ -3474,6 +3523,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Savings tab: one panel per savings account. A balance recorded or
   // deleted there updates the cards' alerts and the tab's count in place.
   document.querySelectorAll("#view-savings [data-balance-panel]").forEach((p) => initBalancePanel(p, refreshSavingsStatus));
+  document.querySelectorAll("#view-savings [data-savings-holdings]").forEach(initHoldingForms);
   // History: the Reconciled card opens a statement balance for a current or
   // credit account; closing it after a change reloads the page's figures.
   const modal = document.getElementById("reconcileModal");
@@ -4427,7 +4477,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // of those that only go one way comes from the kind, not the amount.
   const KIND_OPTIONS = [
     ["", "Spending or income"], ["deposit", "Paid in"], ["withdrawal", "Taken out"],
-    ["dividend", "Dividend"], ["interest", "Interest"], ["fee", "Fee"], ["skip", "Leave out"],
+    ["dividend", "Dividend"], ["interest", "Interest"], ["fee", "Fee"], ["trade", "Buy or sell"], ["skip", "Leave out"],
+  ];
+  // Columns that say which investment a row is for, and a trade's details.
+  const HOLDING_FIELDS = [
+    ["isin", "mapISIN", "ISIN"], ["ticker", "mapTicker", "Ticker"], ["quantity", "mapQuantity", "Units"],
+    ["price", "mapPrice", "Price per unit"], ["side", "mapSide", "Buy or sell"],
   ];
   const kindSign = (kind, minor) => (kind === "deposit" || kind === "dividend" ? Math.abs(minor)
     : kind === "withdrawal" || kind === "fee" ? -Math.abs(minor) : minor);
@@ -4444,6 +4499,10 @@ document.addEventListener("DOMContentLoaded", () => {
       currency: by("currency"), origAmount: by("original_amount"), origCurrency: by("original_currency"),
       fxRates: Object.assign({}, det.fx_rates || {}),
     };
+    // A saved mapping from before investments were read doesn't have
+    // these; the server suggests them.
+    const suggested = (role) => (det.suggested || []).find((c) => c.role === role)?.source || "";
+    HOLDING_FIELDS.forEach(([role]) => { sel[role] = by(role) || suggested(role); });
     sel.amountMode = sel.direction ? "direction"
       : (sel.amountIn || sel.amountOut) && !sel.amount ? "split"
       : amount.sign === "inverted" ? "inverted" : "signed";
@@ -4515,8 +4574,10 @@ document.addEventListener("DOMContentLoaded", () => {
           <div class="map-sub"><label class="map-sub-label" for="mapOrigCurrency">Currency</label>${columnSelectHTML("mapOrigCurrency", headers, sel.origCurrency)}</div>
         </details>`)}
       ${row("payee", "Payee", "", columnSelectHTML("mapPayee", headers, sel.payee))}
-      ${row("type", "Type", "For savings and investments: dividends, interest, top-ups", `${columnSelectHTML("mapType", headers, sel.type)}
+      ${row("type", "Type", "For savings and investments: dividends, interest, top-ups, trades", `${columnSelectHTML("mapType", headers, sel.type)}
         <div class="map-kinds" id="mapKinds"></div>`)}
+      ${row("holding", "Investment", "Which holding a dividend or trade is for; its name is the description. Buys and sells need units.",
+        HOLDING_FIELDS.map(([role, id, label]) => `<div class="map-sub"><label class="map-sub-label" for="${id}">${label}</label>${columnSelectHTML(id, headers, sel[role])}</div>`).join(""))}
     </div>`;
   }
 
@@ -4529,6 +4590,7 @@ document.addEventListener("DOMContentLoaded", () => {
       currency: v("mapCurrency"), origAmount: v("mapOrigAmount"), origCurrency: v("mapOrigCurrency"),
       type: v("mapType"),
     });
+    HOLDING_FIELDS.forEach(([role, id]) => { out[role] = v(id); });
     const kindSel = document.querySelectorAll("#mapKinds select[data-kind-value]");
     if (kindSel.length) {
       out.kinds = {};
@@ -4566,7 +4628,10 @@ document.addEventListener("DOMContentLoaded", () => {
     add(sel.origCurrency, "original_currency");
     // A type column only means something once one of its values does.
     const kinds = sel.type && Object.values(sel.kinds).some(Boolean) ? sel.kinds : undefined;
-    if (kinds) add(sel.type, "type_hint");
+    if (kinds) {
+      add(sel.type, "type_hint");
+      HOLDING_FIELDS.forEach(([role]) => add(sel[role], role));
+    }
     const amount = {};
     if (sel.amountMode === "inverted") amount.sign = "inverted";
     if (sel.amountMode === "direction") { amount.direction_column = sel.direction; amount.out_values = sel.outValues; }
@@ -4633,8 +4698,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 ${KIND_OPTIONS.map(([v, label]) => `<option value="${v}"${v === k ? " selected" : ""}>${label}</option>`).join("")}
               </select></li>`;
           }).join("")}</ul>
-            <p class="muted map-kind-hint">Paid in and taken out are transfers from and to your other accounts. Leave out buying, selling and other moves inside the account: they don't change what it's worth.</p>`;
+            <p class="muted map-kind-hint">Paid in and taken out are transfers from and to your other accounts. Buys and sells update the account's holdings, not its balance. Leave out other moves inside the account, such as currency conversions.</p>`;
       }
+      // Investment columns matter once there's a type column.
+      const holdingRow = document.querySelector('#mapFields [data-field="holding"]');
+      if (holdingRow) holdingRow.hidden = !cur.type;
       const kindOf = (r) => (cur.type ? (cur.kinds[String(col(r, cur.type) || "").trim()] ?? (d.kind_guesses || {})[String(col(r, cur.type) || "").trim()] ?? "") : "");
       // Preview: how the first rows will be read.
       const prevEl = document.getElementById("mapAmountPreview");
@@ -4660,6 +4728,7 @@ document.addEventListener("DOMContentLoaded", () => {
           ? (String(col(r, cur.amountIn) || "").trim() || String(col(r, cur.amountOut) || "").trim())
           : [col(r, cur.amount), cur.amountMode === "direction" ? col(r, cur.direction) : ""].map((x) => String(x || "").trim()).filter(Boolean).join(" ");
         const label = KIND_OPTIONS.find(([v]) => v === kind && v !== "")?.[1];
+        if (kind === "trade") return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="muted">A trade · ${esc(fmtMoneyMinor(Math.abs(minor), rowCur))}</span></li>`;
         if (kind === "skip") return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="muted">Left out</span></li>`;
         return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="tx-amount ${minor < 0 ? "neg" : "pos"}">${label || (minor < 0 ? "Money out" : "Money in")} · ${esc(fmtMoneyMinor(minor, rowCur))}</span></li>`;
       }).filter(Boolean);
@@ -4840,6 +4909,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Rows whose statement type decided their category say what they are.
   const REVIEW_KINDS = { deposit: "Paid in", withdrawal: "Taken out", dividend: "Dividend", interest: "Interest", fee: "Fee" };
+  const isTrade = (row) => row.kind === "buy" || row.kind === "sell";
   function sourceBadge(g) {
     if (g.source === "user" && g.kindLabel) return `<span class="badge badge-soft" title="From the statement's type">${esc(g.kindLabel)}</span>`;
     if (g.source === "user") return '<span class="badge badge-income">You</span>';
@@ -4851,10 +4921,12 @@ document.addEventListener("DOMContentLoaded", () => {
   function buildReview(body) {
     const R = {
       batchID: body.batch.id, batch: body.batch, aiAvailable: !!body.ai_available,
-      groups: [], byKey: new Map(), dups: [], running: false, finished: false, aiFailed: false,
+      groups: [], byKey: new Map(), dups: [], trades: [], running: false, finished: false, aiFailed: false,
     };
     (body.rows || []).forEach((row) => {
       if (row.duplicate_of) { R.dups.push(row); return; }
+      // Buys and sells go to the account's holdings and need no category.
+      if (isTrade(row)) { R.trades.push(row); return; }
       let g = R.byKey.get(row.group_key);
       if (!g) {
         g = {
@@ -4970,7 +5042,7 @@ document.addEventListener("DOMContentLoaded", () => {
       else check = `<span class="pdf-check muted">No balances on the statement to check against</span>`;
       return `<li><div class="pdf-statement-head"><strong>${esc(st.file)}</strong><span class="muted">${esc(period)}${period ? " · " : ""}${plural(st.rows || 0, "transaction")}</span></div>${check}</li>`;
     }).join("");
-    const rows = R.groups.flatMap((g) => g.rows).concat(R.dups).sort((a, b) => a.line_no - b.line_no);
+    const rows = R.groups.flatMap((g) => g.rows).concat(R.dups, R.trades).sort((a, b) => a.line_no - b.line_no);
     let at = 0;
     const tables = sts.filter((st) => st.rows).map((st) => {
       const mine = rows.slice(at, at + st.rows);
@@ -4996,11 +5068,16 @@ document.addEventListener("DOMContentLoaded", () => {
         <td class="cell-sub cell-date">${dateHTML(row.date)}</td><td>${esc(row.description)}</td>
         <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td>
         <td><button class="btn btn-ghost btn-xs" type="button" data-force>Import anyway</button></td></tr>`).join("");
+    const tradeRows = R.trades.map((row) => `<tr>
+        <td class="cell-sub cell-date">${dateHTML(row.date)}</td>
+        <td>${esc(row.kind === "buy" ? "Bought" : "Sold")} ${esc(row.units || "")} ${esc(row.description)}</td>
+        <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>`).join("");
+    const title = nRows || !R.trades.length ? `Import ${plural(nRows, "transaction")} into` : `Import ${plural(R.trades.length, "trade")} into`;
     openFlow(`
       <div class="panel import-review" id="importReview">
         <div class="import-review-head">
           <div class="review-into">
-            <h3 class="category-form-title">Import ${plural(nRows, "transaction")} into</h3>
+            <h3 class="category-form-title">${title}</h3>
             <input type="hidden" id="reviewAccount" value="${esc(defaultAcc)}" />
             <div class="account-pick" role="radiogroup" aria-label="Account to import into">
               ${accounts.map((a) => `<button type="button" class="account-pick-option" role="radio" data-account-id="${esc(a.id)}" aria-checked="${a.id === defaultAcc}">
@@ -5022,6 +5099,12 @@ document.addEventListener("DOMContentLoaded", () => {
             <span><strong>${plural(R.dups.length, "duplicate")} already in this account, not imported</strong></span>
             <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
           <div style="overflow-x:auto"><table class="tx-table"><tbody>${dupRows}</tbody></table></div></details>` : ""}
+        ${R.trades.length ? `<details class="review-dups review-trades">
+          <summary><svg class="icon"><use href="#i-savings"/></svg>
+            <span><strong>${R.trades.length === 1 ? "1 buy or sell" : `${R.trades.length} buys and sells`}${nRows ? ", also imported" : ""}</strong>
+              <span class="review-dups-sub">Added to the account's holdings, if it's a savings account.</span></span>
+            <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
+          <div style="overflow-x:auto"><table class="tx-table"><tbody>${tradeRows}</tbody></table></div></details>` : ""}
         <div class="review-cols">
           <section class="review-col review-col-todo" aria-label="Needs your review">
             <header class="review-col-head"><h4>Needs your review</h4><span class="count" id="todoCount"></span>
@@ -5205,9 +5288,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("acceptAllSuggestions").hidden = R.running || !todo.some((g) => g.state === "review" && g.suggestion);
     const btn = document.getElementById("reviewConfirm");
     const total = sum(R.groups);
-    btn.disabled = R.running || total === 0;
+    btn.disabled = R.running || total + R.trades.length === 0;
     const acc = (window.__IMPORT_ACCOUNTS__ || []).find((a) => a.id === document.getElementById("reviewAccount").value);
-    btn.textContent = R.running ? "Categorising…" : `Import ${plural(total, "transaction")}${acc ? ` into ${acc.name}` : ""}`;
+    const what = total || !R.trades.length ? plural(total, "transaction") : plural(R.trades.length, "trade");
+    btn.textContent = R.running ? "Categorising…" : `Import ${what}${acc ? ` into ${acc.name}` : ""}`;
     R.el?.root.querySelector(".account-pick")?.classList.toggle("busy", R.running);
   }
 
@@ -5339,7 +5423,11 @@ document.addEventListener("DOMContentLoaded", () => {
       // Back to the import page, ready for the next file.
       const acc = (window.__IMPORT_ACCOUNTS__ || []).find((a) => a.id === accountID);
       const imported = R.groups.reduce((s, g) => s + g.rows.length, 0);
-      reloadWithToast(`Imported ${plural(imported, "transaction")}${acc ? ` into ${acc.name}` : ""}`);
+      // Trades are kept only in a savings account.
+      const traded = acc && acc.type === "savings" ? R.trades.length : 0;
+      const what = !traded ? plural(imported, "transaction") : !imported ? plural(traded, "trade")
+        : `${plural(imported, "transaction")} and ${plural(traded, "trade")}`;
+      reloadWithToast(`Imported ${what}${acc ? ` into ${acc.name}` : ""}`);
     }).catch(() => { toast("Import failed: network error"); updateCounts(R); });
   }
 });

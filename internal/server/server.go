@@ -24,6 +24,7 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core/categoriser"
 	"github.com/ejagombar/Glowworm/internal/core/changes"
 	"github.com/ejagombar/Glowworm/internal/core/grouping"
+	"github.com/ejagombar/Glowworm/internal/core/holdings"
 	"github.com/ejagombar/Glowworm/internal/core/imports"
 	"github.com/ejagombar/Glowworm/internal/core/notify"
 	"github.com/ejagombar/Glowworm/internal/core/query"
@@ -56,6 +57,7 @@ type App struct {
 	Transactions *transactions.Service
 	Settings     *settings.Service
 	Setup        *setup.Service
+	Holdings     *holdings.Service
 	Audit        *audit.Engine
 	Cat          *categoriser.Service
 	Imports      *imports.Service
@@ -126,6 +128,8 @@ func New(cfg config.Config, db *store.DB, secret *crypto.Secret, log *slog.Logge
 	app.Categories = &categories.Service{DB: db, Repos: rp.Categories, Txs: rp.Transactions, Audit: writer}
 	app.Transactions = &transactions.Service{DB: db, Repos: rp.Transactions, Categories: rp.Categories, Audit: writer, Clock: clk}
 	app.Settings = &settings.Service{DB: db, Repos: rp.Settings, Audit: writer}
+	app.Holdings = &holdings.Service{DB: db, Audit: writer, Clock: clk}
+	app.Holdings.AfterChange = app.refreshDerived
 	app.Setup = &setup.Service{DB: db, Users: rp.Users, Settings: rp.Settings, Audit: writer}
 
 	clients := resolveProviders(db, secret, log)

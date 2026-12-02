@@ -16,6 +16,7 @@
         <span class="savings-age{{if .Due}} due{{end}}">{{if .Due}}<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{{end}}{{.StatusText}}</span>
       </div>
       <div class="savings-returns" data-savings-returns{{if not .Returns}} hidden{{end}}>{{with .Returns}}{{template "savings-returns" .}}{{end}}</div>
+      <div class="savings-holdings" data-savings-holdings data-account-id="{{.ID}}">{{with .Holdings}}{{template "savings-holdings" .}}{{end}}</div>
       {{template "balance-panel" dict "A" .Card "Currency" $.Currency "Symbol" (symbol $.Currency) "Vals" .Vals "Diffs" .Diffs "Loaded" true}}
     </article>
     {{end}}

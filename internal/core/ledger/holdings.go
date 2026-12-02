@@ -38,6 +38,16 @@ type Instrument struct {
 	ID, Name, ISIN, Ticker string
 }
 
+// InstrumentNames are every investment's name, sorted.
+func (b *Book) InstrumentNames() []string {
+	out := make([]string, 0, len(b.instruments))
+	for _, in := range b.instruments {
+		out = append(out, in.Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Holding is an account's holding of one investment on a day.
 type Holding struct {
 	Instrument *Instrument

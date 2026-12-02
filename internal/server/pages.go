@@ -684,6 +684,7 @@ type savingsCard struct {
 	Vals        []*core.Valuation   // its recorded balances, newest first
 	Diffs       map[string]*valDiff // how each balance's check reads, by id
 	Returns     *savingsReturns
+	Holdings    *savingsHoldings
 	StatusText  string
 	Due         bool
 	NeverValued bool
@@ -728,6 +729,9 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 		}
 		sc.Diffs = valuationDiffs(acc, vals, c.Type, base.Currency)
 		sc.Returns = returnsOf(acc, base.Currency)
+		if acc != nil {
+			sc.Holdings = holdingsOf(book, acc, base.Currency)
+		}
 		saving = append(saving, sc)
 	}
 	return a.Render.Render(w, "savings", struct {

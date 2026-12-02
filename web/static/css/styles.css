@@ -304,6 +304,8 @@ html:has(.app.shell), html:has(.app.shell) body { overflow: hidden; }
 /* Hidden amounts: the text stays (so nothing moves) but is see-through, with
    the same redaction bar over every value whatever its size. */
 body.privacy .stat-value:not(.no-blur):not(:empty),
+body.privacy .holdings-table .num:not(:empty),
+body.privacy .holding-detail:not(:empty),
 body.privacy .account-balance:not(.no-blur):not(:empty),
 body.privacy .cat-amount:not(.no-blur):not(:empty),
 body.privacy .num-value:not(.no-blur):not(:empty),
@@ -2209,6 +2211,9 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .review-dups .review-dups-chev { transition: transform .15s; }
 .review-dups[open] .review-dups-chev { transform: rotate(180deg); }
 .review-dups .tx-table { margin: 0 12px 10px; width: calc(100% - 24px); background: var(--surface); }
+/* Buys and sells: not a problem, just set apart from what needs a category. */
+.review-trades { background: var(--surface-2, var(--surface)); border-color: var(--line); border-left-width: 1px; }
+.review-trades summary > .icon, .review-trades summary strong { color: var(--text); }
 .review-footer {
   display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap;
   margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line);
@@ -2498,3 +2503,27 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .savings-returns-pending { margin: 6px 0 0; font-size: 12px; }
 .savings-returns .pos { color: var(--primary); }
 .savings-returns .neg { color: var(--danger); }
+
+/* Savings: the investments an account holds, and the forms to record a
+   holding or set a price. */
+.savings-holdings { margin: 0 0 12px; font-size: 13px; }
+.holdings-table { border-collapse: collapse; width: 100%; }
+.holdings-table th, .holdings-table td { padding: 5px 0; font-weight: 400; vertical-align: top; }
+.holdings-table td { text-align: right; padding-left: 14px; font-family: var(--mono); white-space: nowrap; }
+.holdings-table thead th { font-size: 11px; color: var(--muted); text-align: left; padding-bottom: 2px; }
+.holdings-table thead th.num { text-align: right; }
+.holdings-table tbody th { text-align: left; }
+.holdings-table tbody tr + tr th, .holdings-table tbody tr + tr td { border-top: 1px solid var(--line); }
+.holding-name { display: block; }
+.holding-detail { display: block; font-size: 11.5px; }
+.holdings-table tr.total th, .holdings-table tr.total td { font-weight: 600; }
+.holdings-table .pos { color: var(--primary); }
+.holdings-table .neg { color: var(--danger); }
+.holding-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+.holding-form-wrap { flex: 1 1 100%; }
+.holding-form-wrap:not([open]) { flex: 0 0 auto; }
+.holding-form-wrap summary { cursor: pointer; color: var(--primary); font-size: 13px; list-style: none; }
+.holding-form-wrap summary::-webkit-details-marker { display: none; }
+.holding-form { display: grid; gap: 8px; margin-top: 8px; }
+.holding-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.holding-form .field-hint { margin: 0; }

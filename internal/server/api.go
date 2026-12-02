@@ -20,6 +20,7 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core/categories"
 	"github.com/ejagombar/Glowworm/internal/core/changes"
 	"github.com/ejagombar/Glowworm/internal/core/grouping"
+	"github.com/ejagombar/Glowworm/internal/core/holdings"
 	"github.com/ejagombar/Glowworm/internal/core/imports"
 	"github.com/ejagombar/Glowworm/internal/core/notify"
 	"github.com/ejagombar/Glowworm/internal/core/setup"
@@ -108,6 +109,11 @@ func serviceError(w http.ResponseWriter, err error) bool {
 		apiError(w, http.StatusBadRequest, "validation_failed", ge.Message)
 		return true
 	}
+	var he *holdings.ValidationError
+	if errors.As(err, &he) {
+		apiError(w, http.StatusBadRequest, "validation_failed", he.Message)
+		return true
+	}
 	var ie *imports.ValidationError
 	if errors.As(err, &ie) {
 		apiError(w, http.StatusBadRequest, "validation_failed", ie.Message)
@@ -164,6 +170,8 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/accounts/{id}/valuations", j(a.apiValuationCreate))
 	mux.HandleFunc("DELETE /api/v1/accounts/{id}/valuations/{vid}", j(a.apiValuationDelete))
 	mux.HandleFunc("GET /api/v1/savings/status", j(a.apiSavingsStatus))
+	mux.HandleFunc("POST /api/v1/accounts/{id}/holdings", j(a.apiHoldingRecord))
+	mux.HandleFunc("POST /api/v1/accounts/{id}/instruments/{iid}/prices", j(a.apiPriceRecord))
 
 	mux.HandleFunc("GET /api/v1/transactions", j(a.apiTransactionsList))
 	mux.HandleFunc("POST /api/v1/transactions", j(a.apiTransactionCreate))

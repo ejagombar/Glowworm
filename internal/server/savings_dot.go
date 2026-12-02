@@ -34,7 +34,8 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 	type status struct {
 		Due         bool          `json:"due"`
 		Text        string        `json:"text"`
-		ReturnsHTML template.HTML `json:"returns_html"`
+		ReturnsHTML  template.HTML `json:"returns_html"`
+		HoldingsHTML template.HTML `json:"holdings_html"`
 	}
 	accounts := map[string]status{}
 	due := 0
@@ -47,6 +48,9 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 			if s.ReturnsHTML, err = a.Render.FragmentHTML("savings-returns", ret); err != nil {
 				return err
 			}
+		}
+		if s.HoldingsHTML, err = a.Render.FragmentHTML("savings-holdings", holdingsOf(b, st.Account, a.Settings.Get().Currency)); err != nil {
+			return err
 		}
 		accounts[st.Account.ID] = s
 		if st.Due {
