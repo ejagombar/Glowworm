@@ -159,6 +159,8 @@ func (s *Service) Preview(p Proposal) (*Preview, error) {
 				r.Skip = "already " + catName
 			case r.Type == core.TypeTransfer:
 				r.Skip = "an internal transfer"
+			case r.Type == core.TypeReturn:
+				r.Skip = "a dividend, interest or fee"
 			case (catType == core.CategoryIncome) != (r.Type == core.TypeIncome):
 				r.Skip = "it's " + r.Type + ", " + catName + " is " + catTypeLabel(catType)
 			}

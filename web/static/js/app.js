@@ -2998,8 +2998,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }).observe(box, { childList: true, subtree: true });
 });
 
+// What a return (a dividend, interest or fee) shows in place of a category.
+const RETURN_KINDS = { dividend: "Dividend", interest: "Interest", fee: "Fee" };
+const returnLabel = (t) => RETURN_KINDS[t.kind] || "Return";
+
 function recurringRowHTML(t) {
-  const cat = t.category ? t.category.name : "Uncategorised";
+  const cat = t.type === "return" ? returnLabel(t) : t.category ? t.category.name : "Uncategorised";
   const amt = fmtMoneySigned(t.amount_minor, t.currency || "GBP");
   const cls = t.type === "transfer" ? "transfer" : t.amount_minor >= 0 ? "pos" : "neg";
   return `<div class="tx-row recurring-row">
@@ -4173,6 +4177,8 @@ document.addEventListener("DOMContentLoaded", () => {
       editor.id = "txEditorRow";
       editor.dataset.txId = id;
       const linked = !!t.transfer_id;
+      // A dividend, interest or fee takes no category.
+      const isReturn = t.type === "return";
       const cats = window.__CAT_OPTIONS__ || [];
       const accounts = window.__ACCOUNT_OPTIONS__ || [];
       const internalCat = cats.find((c) => c.internal);
@@ -4193,8 +4199,8 @@ document.addEventListener("DOMContentLoaded", () => {
             <input class="field" type="text" id="txeDescription" value="${esc(t.description)}" placeholder="e.g. Tesco Express" />
           </label>
           <label class="tx-field">Category
-            <select class="field" id="txeCategory" ${linked ? "disabled" : ""}>
-              ${linked ? `<option selected>Internal transfer</option>` : `<option value="">Select category…</option>` + cats.map((c) => `<option value="${esc(c.id)}"${t.category && t.category.id === c.id ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
+            <select class="field" id="txeCategory" ${linked || isReturn ? "disabled" : ""}>
+              ${isReturn ? `<option value="" selected>${esc(returnLabel(t))}</option>` : linked ? `<option selected>Internal transfer</option>` : `<option value="">Select category…</option>` + cats.map((c) => `<option value="${esc(c.id)}"${t.category && t.category.id === c.id ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
             </select>
           </label>
           <div class="tx-field tx-link-field" id="txeTransferField" hidden>
@@ -4325,7 +4331,7 @@ document.addEventListener("DOMContentLoaded", () => {
           date, description,
           account_id: linked ? undefined : document.getElementById("txeAccount").value,
           amount_minor: Math.round(amount * 100),
-          category_id: (!linked && document.getElementById("txeCategory").value) || null,
+          category_id: (!linked && !isReturn && document.getElementById("txeCategory").value) || null,
           // Refused if it was changed on another device since this opened.
           expected_updated_at: t.updated_at,
         };
@@ -4910,6 +4916,15 @@ document.addEventListener("DOMContentLoaded", () => {
   // Rows whose statement type decided their category say what they are.
   const REVIEW_KINDS = { deposit: "Paid in", withdrawal: "Taken out", dividend: "Dividend", interest: "Interest", fee: "Fee" };
   const isTrade = (row) => row.kind === "buy" || row.kind === "sell";
+  // Dividends, interest and fees are imported as returns, with no category.
+  const isReturnRow = (row) => row.kind in RETURN_KINDS;
+  // "3 dividends, 1 interest payment and 1 fee".
+  const returnsSummary = (rows) => {
+    const n = (k) => rows.filter((r) => r.kind === k).length;
+    const parts = [[n("dividend"), "dividend", "dividends"], [n("interest"), "interest payment", "interest payments"], [n("fee"), "fee", "fees"]]
+      .filter(([c]) => c).map(([c, one, many]) => `${c} ${c === 1 ? one : many}`);
+    return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
+  };
   function sourceBadge(g) {
     if (g.source === "user" && g.kindLabel) return `<span class="badge badge-soft" title="From the statement's type">${esc(g.kindLabel)}</span>`;
     if (g.source === "user") return '<span class="badge badge-income">You</span>';
@@ -4921,12 +4936,13 @@ document.addEventListener("DOMContentLoaded", () => {
   function buildReview(body) {
     const R = {
       batchID: body.batch.id, batch: body.batch, aiAvailable: !!body.ai_available,
-      groups: [], byKey: new Map(), dups: [], trades: [], running: false, finished: false, aiFailed: false,
+      groups: [], byKey: new Map(), dups: [], trades: [], returns: [], running: false, finished: false, aiFailed: false,
     };
     (body.rows || []).forEach((row) => {
       if (row.duplicate_of) { R.dups.push(row); return; }
       // Buys and sells go to the account's holdings and need no category.
       if (isTrade(row)) { R.trades.push(row); return; }
+      if (isReturnRow(row)) { R.returns.push(row); return; }
       let g = R.byKey.get(row.group_key);
       if (!g) {
         g = {
@@ -5042,7 +5058,7 @@ document.addEventListener("DOMContentLoaded", () => {
       else check = `<span class="pdf-check muted">No balances on the statement to check against</span>`;
       return `<li><div class="pdf-statement-head"><strong>${esc(st.file)}</strong><span class="muted">${esc(period)}${period ? " · " : ""}${plural(st.rows || 0, "transaction")}</span></div>${check}</li>`;
     }).join("");
-    const rows = R.groups.flatMap((g) => g.rows).concat(R.dups, R.trades).sort((a, b) => a.line_no - b.line_no);
+    const rows = R.groups.flatMap((g) => g.rows).concat(R.dups, R.trades, R.returns).sort((a, b) => a.line_no - b.line_no);
     let at = 0;
     const tables = sts.filter((st) => st.rows).map((st) => {
       const mine = rows.slice(at, at + st.rows);
@@ -5061,7 +5077,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function renderReview(R) {
     const b = R.batch;
     const d = b.detection || null;
-    const nRows = R.groups.reduce((s, g) => s + g.rows.length, 0);
+    const nRows = R.groups.reduce((s, g) => s + g.rows.length, 0) + R.returns.length;
     const accounts = window.__IMPORT_ACCOUNTS__ || [];
     const defaultAcc = b.account_id || lastImportAccount();
     const dupRows = R.dups.map((row) => `<tr data-row-id="${esc(row.id)}">
@@ -5071,6 +5087,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const tradeRows = R.trades.map((row) => `<tr>
         <td class="cell-sub cell-date">${dateHTML(row.date)}</td>
         <td>${esc(row.kind === "buy" ? "Bought" : "Sold")} ${esc(row.units || "")} ${esc(row.description)}</td>
+        <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>`).join("");
+    const returnRows = R.returns.map((row) => `<tr>
+        <td class="cell-sub cell-date">${dateHTML(row.date)}</td>
+        <td>${esc(row.description)} <span class="cell-sub">· ${esc(RETURN_KINDS[row.kind])}</span></td>
         <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>`).join("");
     const title = nRows || !R.trades.length ? `Import ${plural(nRows, "transaction")} into` : `Import ${plural(R.trades.length, "trade")} into`;
     openFlow(`
@@ -5099,6 +5119,12 @@ document.addEventListener("DOMContentLoaded", () => {
             <span><strong>${plural(R.dups.length, "duplicate")} already in this account, not imported</strong></span>
             <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
           <div style="overflow-x:auto"><table class="tx-table"><tbody>${dupRows}</tbody></table></div></details>` : ""}
+        ${R.returns.length ? `<details class="review-dups review-trades">
+          <summary><svg class="icon"><use href="#i-savings"/></svg>
+            <span><strong>${returnsSummary(R.returns)}</strong>
+              <span class="review-dups-sub">Imported as returns on the account. They take no category.</span></span>
+            <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
+          <div style="overflow-x:auto"><table class="tx-table"><tbody>${returnRows}</tbody></table></div></details>` : ""}
         ${R.trades.length ? `<details class="review-dups review-trades">
           <summary><svg class="icon"><use href="#i-savings"/></svg>
             <span><strong>${R.trades.length === 1 ? "1 buy or sell" : `${R.trades.length} buys and sells`}${nRows ? ", also imported" : ""}</strong>
@@ -5287,7 +5313,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("doneEmpty").hidden = done.length > 0;
     document.getElementById("acceptAllSuggestions").hidden = R.running || !todo.some((g) => g.state === "review" && g.suggestion);
     const btn = document.getElementById("reviewConfirm");
-    const total = sum(R.groups);
+    const total = sum(R.groups) + R.returns.length;
     btn.disabled = R.running || total + R.trades.length === 0;
     const acc = (window.__IMPORT_ACCOUNTS__ || []).find((a) => a.id === document.getElementById("reviewAccount").value);
     const what = total || !R.trades.length ? plural(total, "transaction") : plural(R.trades.length, "trade");
@@ -5422,7 +5448,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       // Back to the import page, ready for the next file.
       const acc = (window.__IMPORT_ACCOUNTS__ || []).find((a) => a.id === accountID);
-      const imported = R.groups.reduce((s, g) => s + g.rows.length, 0);
+      const imported = R.groups.reduce((s, g) => s + g.rows.length, 0) + R.returns.length;
       // Trades are kept only in a savings account.
       const traded = acc && acc.type === "savings" ? R.trades.length : 0;
       const what = !traded ? plural(imported, "transaction") : !imported ? plural(traded, "trade")

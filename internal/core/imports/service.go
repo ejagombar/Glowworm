@@ -505,12 +505,16 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 			if r.OrigCurrency != "" {
 				origAmount, origCur = r.OrigAmountMinor, r.OrigCurrency
 			}
-			// A row whose type says what it is is categorised by that:
-			// the categoriser leaves rows set by the user alone.
+			// A row whose type says it's paid in or taken out is a
+			// transfer: the categoriser leaves rows set by the user alone.
 			var catID any
 			source, needs := core.CategorySourceNone, 1
-			if c := preset[presetKey(r.Kind, r.AmountMinor)]; c != "" {
+			if c := preset[r.Kind]; c != "" {
 				catID, source, needs = c, core.CategorySourceUser, 0
+			}
+			// Dividends, interest and fees take no category.
+			if importer.IsReturn(r.Kind) {
+				needs = 0
 			}
 			// A trade isn't a transaction: nothing to categorise, and it's
 			// checked for repeats when it's confirmed.
@@ -553,38 +557,20 @@ func stagedHoldingOf(r importer.Row) string {
 	return string(b)
 }
 
-// System categories a row's kind decides: money paid in or taken out is a
-// transfer, dividends and interest received are income.
-const (
-	sysIncome   = "c-system-income"
-	sysInternal = "c-system-internal"
-)
+// The system category a row's kind decides: money paid in or taken out is
+// a transfer.
+const sysInternal = "c-system-internal"
 
-// kindCategories are the categories rows of each kind are put in, keyed by
-// presetKey; a system category that's somehow missing isn't used.
+// kindCategories are the categories rows of each kind are put in; a system
+// category that's somehow missing isn't used.
 func kindCategories(tx *sql.Tx) map[string]string {
 	out := map[string]string{}
-	have := func(id string) bool {
-		var n int
-		_ = tx.QueryRow(`SELECT COUNT(*) FROM categories WHERE id = ? AND deleted_at IS NULL`, id).Scan(&n)
-		return n > 0
-	}
-	if have(sysInternal) {
+	var n int
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM categories WHERE id = ? AND deleted_at IS NULL`, sysInternal).Scan(&n)
+	if n > 0 {
 		out[importer.KindDeposit], out[importer.KindWithdrawal] = sysInternal, sysInternal
 	}
-	if have(sysIncome) {
-		out[importer.KindDividend], out[importer.KindInterest] = sysIncome, sysIncome
-	}
 	return out
-}
-
-// presetKey is the kindCategories key for a row: interest charged rather
-// than received is left to be categorised like any other spending.
-func presetKey(kind string, amount int64) string {
-	if amount < 0 && (kind == importer.KindInterest || kind == importer.KindDividend) {
-		return ""
-	}
-	return kind
 }
 
 // txKind is what a staged row's kind (an importer kind) is kept as on its
@@ -1181,7 +1167,10 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 				OriginalAmountMinor: r.origAmount, OriginalCurrency: r.origCurrency,
 				Kind: txKind(r.kind),
 			}
-			if r.categoryID == nil {
+			if importer.IsReturn(r.kind) {
+				t.Type, t.CategoryID = core.TypeReturn, nil
+			}
+			if t.CategoryID == nil {
 				t.CategorySource = core.CategorySourceNone
 			}
 			if r.kind == importer.KindDividend && accountType == core.AccountSavings {
@@ -1197,7 +1186,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 				return err
 			}
 			imported++
-			if r.categoryID != nil {
+			if t.CategoryID != nil {
 				var name string
 				_ = tx.QueryRow(`SELECT name FROM categories WHERE id = ?`, *r.categoryID).Scan(&name)
 				perCategory[name]++

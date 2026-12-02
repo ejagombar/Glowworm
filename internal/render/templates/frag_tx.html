@@ -14,7 +14,7 @@
   <div class="tx-amount transfer">⇄ {{money $t.AmountMinor $cur}}</div>
   {{else}}
   {{$cat := ""}}
-  {{if $t.Category}}{{$cat = $t.Category.Name}}{{end}}
+  {{if $t.Category}}{{$cat = $t.Category.Name}}{{end}}{{if eq $t.Type "return"}}{{$cat = kindLabel $t.Kind}}{{end}}
   <div class="tx-icon">{{initial $t.Description}}</div>
   <div class="tx-main">
     <div class="tx-merchant">{{$t.Description}}

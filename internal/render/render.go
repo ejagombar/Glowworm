@@ -1,6 +1,7 @@
 package render
 
 import (
+	"github.com/ejagombar/Glowworm/internal/core"
 	"bytes"
 	"embed"
 	"fmt"
@@ -41,6 +42,9 @@ func New() (*Renderer, error) {
 				return "badge-income"
 			}
 		},
+		// What a return (a dividend, interest or fee) shows in place of a
+		// category.
+		"kindLabel": core.KindLabel,
 		"money":       func(minor int64, cc string) string { return money.Format(minor, cc) },
 		"moneySigned": func(minor int64, cc string) string { return money.FormatSigned(minor, cc) },
 		"deref": func(p *int64) int64 {

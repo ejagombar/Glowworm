@@ -77,6 +77,8 @@ func (s *Service) eligibleCategory(txType string, categoryID *string) error {
 		if c.Type != core.CategoryIncome {
 			return &ValidationError{Message: "Income can only use income categories"}
 		}
+	case core.TypeReturn:
+		return &ValidationError{Message: "Dividends, interest and fees don't take a category"}
 	case core.TypeTransfer:
 		if *categoryID != core.InternalTransferCategoryID {
 			return &ValidationError{Message: "Transfers are always the Internal transfer category"}
@@ -220,6 +222,16 @@ func (s *Service) Edit(id string, in CreateInput, categorySource string) (*core.
 	}
 	if in.Currency != "" {
 		t.Currency = in.Currency
+	}
+	// A dividend, interest or fee stays one and takes no category.
+	if t.Type == core.TypeReturn {
+		if in.CategoryID != nil && *in.CategoryID != "" {
+			return nil, &ValidationError{Message: "Dividends, interest and fees don't take a category"}
+		}
+		if in.Type != "" && in.Type != core.TypeReturn {
+			return nil, &ValidationError{Message: "A dividend, interest or fee can't change type"}
+		}
+		in.CategoryID, in.Type = nil, core.TypeReturn
 	}
 	if in.CategoryID != nil {
 		t.CategoryID = in.CategoryID

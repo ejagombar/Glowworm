@@ -358,7 +358,7 @@ func shapeSpec(sp *Spec, typ string, win *TimeWindow, res *QueryResult, cur stri
 			}
 			amount, _ := cellNumber(get(row, "amount_minor", "amount"))
 			typ := cellText(get(row, "type"))
-			if typ != "income" && typ != "transfer" {
+			if typ != "income" && typ != "transfer" && typ != "return" {
 				typ = "expense"
 			}
 			currency := cellText(get(row, "currency"))

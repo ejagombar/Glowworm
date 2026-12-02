@@ -137,12 +137,64 @@ func (s *DB) migrate() error {
 			continue
 		}
 		start := time.Now()
-		if err := s.WithTx(func(tx *sql.Tx) error { return applyMigration(tx, m) }); err != nil {
+		if strings.HasPrefix(m.up, foreignKeysOff) {
+			if err := s.applyWithoutForeignKeys(m); err != nil {
+				return err
+			}
+		} else if err := s.WithTx(func(tx *sql.Tx) error { return applyMigration(tx, m) }); err != nil {
 			return err
 		}
 		fmt.Printf("store: applied migration %04d_%s (%dms)\n", m.version, m.name, time.Since(start).Milliseconds())
 	}
 	return nil
+}
+
+// foreignKeysOff starts a migration that rebuilds a table, which SQLite
+// only does safely with foreign keys off: dropping the old table would
+// otherwise cascade to the rows that refer to it.
+const foreignKeysOff = "-- glowworm:foreign-keys=off"
+
+// applyWithoutForeignKeys applies m on a connection with foreign keys
+// off, and commits only if every foreign key still holds afterwards.
+func (s *DB) applyWithoutForeignKeys(m mig) error {
+	ctx := context.Background()
+	conn, err := s.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var fk int
+	if err := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer func() {
+		if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA foreign_keys = %d`, fk)); err != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := applyMigration(tx, m); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	rows, err := tx.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	broken := rows.Next()
+	rows.Close()
+	if broken {
+		_ = tx.Rollback()
+		return fmt.Errorf("store: migration %04d_%s would break foreign keys", m.version, m.name)
+	}
+	return tx.Commit()
 }
 
 func (s *DB) appliedMigrations() (map[int]bool, error) {

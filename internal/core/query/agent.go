@@ -164,9 +164,10 @@ with a query.
 DATABASE (SQLite). Tables you may query:
 - transactions(id, date TEXT 'YYYY-MM-DD', description, merchant, amount_minor INTEGER
   [negative = expense, positive = income, in minor units e.g. pence], type TEXT
-  'expense'|'income'|'transfer', kind TEXT 'dividend'|'interest'|'fee'|'' (what
-  a savings or investment account's transaction is, from its statement; ''
-  for ordinary ones), instrument_id (the investment a dividend came from),
+  'expense'|'income'|'transfer'|'return', kind TEXT 'dividend'|'interest'|'fee'|''
+  (type 'return' is a savings or investment account's dividend, interest or
+  fee, which kind says: not spending or income, never a transfer, no
+  category; kind is '' for ordinary transactions), instrument_id (the investment a dividend came from),
   category_id, account_id, currency, deleted_at)
   IMPORTANT: merchant is the GROUP the transaction belongs to by one of the
   user's grouping rules (see GROUPING), and is NULL for most transactions —
@@ -195,14 +196,15 @@ DATABASE (SQLite). Tables you may query:
   deposits/withdrawals = transfers in/out (money the user moved, both
   positive); income and spend are net of refunds; growth = the change no
   transaction explains (market growth, and interest or dividends not
-  imported, from recorded balances). dividends and interest are the part
-  of income of those kinds, fees the part of spend.
-  closing = opening + deposits - withdrawals + income - spend + growth.
+  imported, from recorded balances). dividends, interest and fees are the
+  account's returns (type 'return'), apart from income and spend.
+  closing = opening + deposits - withdrawals + income - spend
+  + dividends + interest - fees + growth.
   Pick one grain (WHERE grain = :grain to follow the chart, or a fixed
   one such as 'month' or 'year'). Balances add up across accounts per
   period (SUM(closing_minor) GROUP BY period); flows add up over periods.
   Savings: returns = dividends + interest - fees + growth; paid in = the rest
-  of the change (deposits - withdrawals + other income - other spend).
+  of the change (deposits - withdrawals + income - spend).
   Filter dates with start_date/end_date (e.g. end_date >= :from AND
   start_date <= :to), not period, so the filter is applied early.
 - account_status(account_id, account, account_type, currency, balance_minor,

@@ -24,9 +24,9 @@ func TestReturnsOfSplitsByKind(t *testing.T) {
 			('isa','ISA','savings','#000','GBP',100000,'2026-01-01','` + ts + `','` + ts + `'),
 			('cash','Cash ISA','savings','#000','GBP',100000,'2026-01-01','` + ts + `','` + ts + `')`,
 		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, dedupe_hash, created_at, updated_at) VALUES
-			('t1','isa','2026-02-10','Trust',1000,'GBP','income','dividend','h1','` + ts + `','` + ts + `'),
-			('t2','isa','2026-03-10','Trust',2000,'GBP','income','dividend','h2','` + ts + `','` + ts + `'),
-			('t3','isa','2026-04-10','Trust',500,'GBP','income','dividend','h3','` + ts + `','` + ts + `')`,
+			('t1','isa','2026-02-10','Trust',1000,'GBP','return','dividend','h1','` + ts + `','` + ts + `'),
+			('t2','isa','2026-03-10','Trust',2000,'GBP','return','dividend','h2','` + ts + `','` + ts + `'),
+			('t3','isa','2026-04-10','Trust',500,'GBP','return','dividend','h3','` + ts + `','` + ts + `')`,
 		`INSERT INTO valuations (id, account_id, value_minor, date, source, created_at, updated_at) VALUES
 			('v1','isa',105000,'2026-03-01','manual','` + ts + `','` + ts + `'),
 			('v2','isa',110000,'2026-04-01','manual','` + ts + `','` + ts + `'),

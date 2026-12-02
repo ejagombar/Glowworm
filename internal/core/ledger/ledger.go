@@ -64,15 +64,16 @@ type Account struct {
 
 // Flows is what an account's transactions did over a span, each figure as
 // the account sees it: deposits and withdrawals are transfers in and out
-// (both positive); income and spend are net of refunds. Dividends and
-// Interest are the part of Income of those kinds, Fees the part of Spend.
+// (both positive); income and spend are net of refunds. Dividends,
+// Interest and Fees are returns (core.TypeReturn), apart from income and
+// spend.
 type Flows struct {
 	Deposits, Withdrawals, Income, Spend int64
 	Dividends, Interest, Fees            int64
 }
 
 // Net is the flows' effect on the balance.
-func (f Flows) Net() int64 { return f.Deposits - f.Withdrawals + f.Income - f.Spend }
+func (f Flows) Net() int64 { return f.Deposits - f.Withdrawals + f.Income - f.Spend + f.Earned() }
 
 // Add adds o's figures to f's.
 func (f *Flows) Add(o Flows) {
@@ -85,9 +86,9 @@ func (f *Flows) Add(o Flows) {
 	f.Fees += o.Fees
 }
 
-// Earned is what a savings account made over the span from its
-// transactions: dividends and interest, less fees. With the growth its
-// recorded balances show, it's the account's returns; other income and
+// Earned is what an account made over the span from its returns:
+// dividends and interest, less fees. With the growth its recorded
+// balances show, it's a savings account's returns; its income and
 // spending is money moved in and out, like deposits and withdrawals.
 func (f Flows) Earned() int64 { return f.Dividends + f.Interest - f.Fees }
 
@@ -176,10 +177,10 @@ func (b *Book) loadFlows(ctx context.Context, q Querier) error {
 		COALESCE(SUM(CASE WHEN type = 'transfer' AND amount_minor > 0 THEN amount_minor END), 0),
 		COALESCE(SUM(CASE WHEN type = 'transfer' AND amount_minor < 0 THEN -amount_minor END), 0),
 		COALESCE(SUM(CASE WHEN type = 'income' THEN amount_minor END), 0),
-		COALESCE(SUM(CASE WHEN type NOT IN ('transfer', 'income') THEN -amount_minor END), 0),
-		COALESCE(SUM(CASE WHEN type = 'income' AND kind = 'dividend' THEN amount_minor END), 0),
-		COALESCE(SUM(CASE WHEN type = 'income' AND kind = 'interest' THEN amount_minor END), 0),
-		COALESCE(SUM(CASE WHEN type NOT IN ('transfer', 'income') AND kind = 'fee' THEN -amount_minor END), 0)
+		COALESCE(SUM(CASE WHEN type NOT IN ('transfer', 'income', 'return') THEN -amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type = 'return' AND kind = 'dividend' THEN amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type = 'return' AND kind NOT IN ('dividend', 'fee') THEN amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type = 'return' AND kind = 'fee' THEN -amount_minor END), 0)
 		FROM transactions WHERE deleted_at IS NULL GROUP BY account_id, date`)
 	if err != nil {
 		return err

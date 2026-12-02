@@ -59,15 +59,15 @@ func TestActivityExportKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(groups) != 5 {
-		t.Errorf("%d groups to categorise, want the 5 that aren't trades", len(groups))
+	if len(groups) != 2 {
+		t.Errorf("%d groups to categorise, want the 2 transfers: trades, dividends, interest and fees take no category", len(groups))
 	}
 	for desc, want := range map[string]struct {
 		kind, cat string
 		amount    int64
 	}{
-		"Example Trust": {importer.KindDividend, sysIncome, 1234},
-		"Interest":      {importer.KindInterest, sysIncome, 50},
+		"Example Trust": {importer.KindDividend, "", 1234},
+		"Interest":      {importer.KindInterest, "", 50},
 		"Top up":        {importer.KindDeposit, sysInternal, 100000},
 		"Withdrawal":    {importer.KindWithdrawal, sysInternal, -10000},
 		"Plan fee":      {importer.KindFee, "", -499},
@@ -102,8 +102,8 @@ func TestActivityExportKinds(t *testing.T) {
 		got[desc] = typ + "/" + kind
 	}
 	rs.Close()
-	want := map[string]string{"Example Trust": "income/dividend", "Interest": "income/interest",
-		"Top up": "transfer/", "Withdrawal": "transfer/", "Plan fee": "expense/fee"}
+	want := map[string]string{"Example Trust": "return/dividend", "Interest": "return/interest",
+		"Top up": "transfer/", "Withdrawal": "transfer/", "Plan fee": "return/fee"}
 	for desc, w := range want {
 		if got[desc] != w {
 			t.Errorf("%s = %s, want %s", desc, got[desc], w)
@@ -111,6 +111,11 @@ func TestActivityExportKinds(t *testing.T) {
 	}
 	if len(got) != 5 {
 		t.Errorf("transactions = %v; the buy isn't one", got)
+	}
+	var withCategory int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM transactions WHERE type = 'return' AND category_id IS NOT NULL`).Scan(&withCategory)
+	if withCategory != 0 {
+		t.Errorf("%d returns got a category", withCategory)
 	}
 	// The buy is a trade in the holdings, and the dividend is from the
 	// same investment (matched by ISIN).

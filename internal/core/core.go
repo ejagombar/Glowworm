@@ -14,6 +14,10 @@ const (
 	TypeExpense  = "expense"
 	TypeIncome   = "income"
 	TypeTransfer = "transfer"
+	// TypeReturn is a savings or investment account's dividend, interest
+	// or fee (its Kind says which): not spending or income, never paid
+	// between accounts, and without a category.
+	TypeReturn = "return"
 )
 
 // Transaction kinds (Transaction.Kind). Dividends and interest are income,
@@ -277,4 +281,17 @@ func (t *Transaction) RecurringLabel() string {
 		return *t.RecurringKey
 	}
 	return ""
+}
+
+// KindLabel is how a return's kind reads where a category would.
+func KindLabel(kind string) string {
+	switch kind {
+	case KindDividend:
+		return "Dividend"
+	case KindInterest:
+		return "Interest"
+	case KindFee:
+		return "Fee"
+	}
+	return "Return"
 }

@@ -2,7 +2,7 @@
 {{$row := .Row}}{{$cur := .Currency}}{{$stmt := .Selected}}
 {{$t := $row.Rep}}
 {{$cat := "Uncategorised"}}
-{{if $t.Category}}{{$cat = $t.Category.Name}}{{end}}
+{{if $t.Category}}{{$cat = $t.Category.Name}}{{end}}{{if eq $t.Type "return"}}{{$cat = kindLabel $t.Kind}}{{end}}
 <tr{{if eq $row.Kind "linked"}} class="linked"{{end}} data-tx-id="{{$t.ID}}">
   <td class="cell-sub cell-date">{{dateCell $t.Date}}</td>
   <td><div class="cell-merchant">{{$t.Description}}

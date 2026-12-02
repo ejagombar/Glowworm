@@ -554,7 +554,7 @@ func (s *Service) decideLocal(
 func (s *Service) loadGroups(batchID string) ([]stagedGroup, error) {
 	rows, err := s.DB.Query(`SELECT id, date, description, destination_text, amount_minor,
 		COALESCE(proposed_category_id, ''), category_source
-		FROM import_staging WHERE batch_id = ? AND duplicate_of IS NULL AND kind NOT IN ('buy', 'sell')
+		FROM import_staging WHERE batch_id = ? AND duplicate_of IS NULL AND kind NOT IN ('buy', 'sell', 'dividend', 'interest', 'fee')
 		ORDER BY line_no ASC`, batchID)
 	if err != nil {
 		return nil, err

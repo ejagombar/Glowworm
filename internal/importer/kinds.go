@@ -180,3 +180,9 @@ func IsHoldingRole(role string) bool {
 	}
 	return false
 }
+
+// IsReturn is whether a kind is a dividend, interest or a fee: a return
+// on the account rather than spending, income or a transfer.
+func IsReturn(kind string) bool {
+	return kind == KindDividend || kind == KindInterest || kind == KindFee
+}

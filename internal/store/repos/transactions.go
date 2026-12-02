@@ -103,7 +103,7 @@ func (f ListFilter) where() (string, []any) {
 	switch f.Type {
 	case "recurring":
 		w += ` AND t.recurring_key IS NOT NULL`
-	case core.TypeExpense, core.TypeIncome, core.TypeTransfer:
+	case core.TypeExpense, core.TypeIncome, core.TypeTransfer, core.TypeReturn:
 		w += ` AND t.type = ?`
 		args = append(args, f.Type)
 	}
@@ -426,7 +426,7 @@ func (r *Transactions) transferByID(id string, liveOnly bool) (*core.Transfer, e
 
 func (r *Transactions) UnlinkedCandidates(accountID string, from, to string) ([]*core.Transaction, error) {
 	q := `SELECT ` + txCols + ` FROM transactions t
-		WHERE t.deleted_at IS NULL AND t.transfer_id IS NULL
+		WHERE t.deleted_at IS NULL AND t.transfer_id IS NULL AND t.type <> 'return'
 		AND t.account_id != ? AND t.date BETWEEN ? AND ?
 		ORDER BY t.date DESC LIMIT 2000`
 	rows, err := r.query(q, accountID, from, to)
@@ -440,7 +440,7 @@ func (r *Transactions) UnlinkedCandidates(accountID string, from, to string) ([]
 // transfer before the other account was imported), so they can be paired.
 func (r *Transactions) UnlinkedTxs() ([]*core.Transaction, error) {
 	rows, err := r.query(`SELECT ` + txCols + ` FROM transactions t
-		WHERE t.deleted_at IS NULL AND t.transfer_id IS NULL
+		WHERE t.deleted_at IS NULL AND t.transfer_id IS NULL AND t.type <> 'return'
 		ORDER BY t.date DESC LIMIT 5000`)
 	if err != nil {
 		return nil, err
@@ -639,6 +639,9 @@ func (r *Transactions) resolveNames(txs []*core.Transaction) {
 			if t.DestinationName == "" {
 				t.DestinationName = firstNonEmpty(t.DestinationText, accName)
 			}
+		case core.TypeReturn:
+			// Paid by (or to) the investment or the provider, within the account.
+			t.SourceName, t.DestinationName = accName, accName
 		case core.TypeIncome:
 			t.SourceName = firstNonEmpty(t.SourceText, deref(t.Merchant), t.Description)
 			t.DestinationName = accName

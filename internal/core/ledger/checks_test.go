@@ -59,8 +59,8 @@ func TestChecks(t *testing.T) {
 	}
 }
 
-// A savings account's dividends, interest and fees are counted apart from
-// the rest of its income and spending, and with its growth make its
+// A savings account's dividends, interest and fees (returns) are counted
+// apart from its income and spending, and with its growth make its
 // returns. Dividends after its latest balance wait for the next one.
 func TestReturnsByKind(t *testing.T) {
 	db, err := store.Open(t.TempDir() + "/t.db")
@@ -77,12 +77,12 @@ func TestReturnsByKind(t *testing.T) {
 			('isa','ISA','savings','#000','GBP',10000,'2026-01-01','` + ts + `','` + ts + `')`,
 		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, dedupe_hash, created_at, updated_at) VALUES ` +
 			tx("t1", "2026-02-01", 2000, "transfer", "") + `,` +
-			tx("t2", "2026-02-10", 300, "income", "dividend") + `,` +
-			tx("t3", "2026-02-15", 5, "income", "interest") + `,` +
-			tx("t4", "2026-02-20", -25, "expense", "fee") + `,` +
+			tx("t2", "2026-02-10", 300, "return", "dividend") + `,` +
+			tx("t3", "2026-02-15", 5, "return", "interest") + `,` +
+			tx("t4", "2026-02-20", -25, "return", "fee") + `,` +
 			tx("t5", "2026-02-21", 1000, "income", "") + `,` + // an employer's contribution, say
-			tx("t6", "2026-03-01", 100, "income", "dividend") + `,` + // on the day of the balance
-			tx("t7", "2026-04-01", 200, "income", "dividend"), // after the latest balance
+			tx("t6", "2026-03-01", 100, "return", "dividend") + `,` + // on the day of the balance
+			tx("t7", "2026-04-01", 200, "return", "dividend"), // after the latest balance
 		`INSERT INTO valuations (id, account_id, value_minor, date, source, created_at, updated_at) VALUES
 			('v1','isa',14000,'2026-03-01','manual','` + ts + `','` + ts + `')`,
 	} {
@@ -101,14 +101,14 @@ func TestReturnsByKind(t *testing.T) {
 	}
 	c := cs[0]
 	// 10000 + 2000 + 300 + 5 - 25 + 1000 + 100 = 13380 expected; 14000 recorded.
-	want := Flows{Deposits: 2000, Income: 1405, Spend: 25, Dividends: 400, Interest: 5, Fees: 25}
+	want := Flows{Deposits: 2000, Income: 1000, Dividends: 400, Interest: 5, Fees: 25}
 	if c.Flows != want || c.Diff != 620 {
 		t.Errorf("check = %+v, want flows %+v and growth 620", c, want)
 	}
 	if r := c.Returns(); r != 400+5-25+620 {
 		t.Errorf("returns = %d", r)
 	}
-	if f := a.FlowsAfter(c.Date); f.Dividends != 200 || f.Income != 200 {
+	if f := a.FlowsAfter(c.Date); f.Dividends != 200 || f.Income != 0 {
 		t.Errorf("after the balance: %+v", f)
 	}
 	ps := a.Periods("year", "", "", b.Today)
