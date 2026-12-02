@@ -84,6 +84,9 @@ type Row struct {
 	SourceText      string
 	DestinationText string
 	TypeHint        string
+	// Kind is what the mapping's Kinds made of TypeHint: one of the Kind*
+	// constants, never KindSkip (those rows are left out).
+	Kind string
 	// OrigAmountMinor/OrigCurrency: what was actually paid when it wasn't in
 	// the account's currency (signed like AmountMinor).
 	OrigAmountMinor int64

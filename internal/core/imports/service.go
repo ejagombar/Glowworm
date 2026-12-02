@@ -82,6 +82,74 @@ type Detection struct {
 	// other currencies found in the file (they need a rate).
 	TargetCurrency    string   `json:"target_currency,omitempty"`
 	ForeignCurrencies []string `json:"foreign_currencies,omitempty"`
+	// Kinds is what each value of the type column means (Mapping.Kinds).
+	// Values are the different values in each column that has only a few,
+	// for saying what a type column's values mean; KindGuesses are what
+	// GuessKind makes of them, where it makes anything.
+	Kinds       map[string]string   `json:"kinds,omitempty"`
+	Values      map[string][]string `json:"values,omitempty"`
+	KindGuesses map[string]string   `json:"kind_guesses,omitempty"`
+}
+
+// maxColumnValues is the most different values a column can have and still
+// be offered as a type column whose values say what each row is.
+const maxColumnValues = 30
+
+// fillValues notes the columns with few different values, and guesses what
+// they mean as activity types.
+func (det *Detection) fillValues(table [][]string, hasHeader bool) {
+	det.Values, det.KindGuesses = nil, nil
+	if len(table) == 0 || !hasHeader {
+		return
+	}
+	header, body := table[0], table[1:]
+	values := map[string][]string{}
+	guesses := map[string]string{}
+	for i, h := range header {
+		seen := map[string]bool{}
+		var vals []string
+		for _, r := range body {
+			if i >= len(r) {
+				continue
+			}
+			v := strings.TrimSpace(r[i])
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			vals = append(vals, v)
+			if len(vals) > maxColumnValues {
+				break
+			}
+		}
+		if len(vals) == 0 || len(vals) > maxColumnValues {
+			continue
+		}
+		sort.Strings(vals)
+		values[h] = vals
+		for v, k := range importer.GuessKinds(vals) {
+			guesses[v] = k
+		}
+	}
+	if len(values) > 0 {
+		det.Values = values
+	}
+	if len(guesses) > 0 {
+		det.KindGuesses = guesses
+	}
+}
+
+// autoKinds turns on the type column's meanings when its values look like
+// a savings or investment account's activity (dividends, top-ups).
+func (det *Detection) autoKinds(m *importer.Mapping) {
+	for _, c := range m.Columns {
+		if c.Role != importer.RoleTypeHint {
+			continue
+		}
+		if g := importer.GuessKinds(det.Values[c.Source]); len(g) > 0 {
+			det.Kinds = g
+		}
+	}
 }
 
 func (s *Service) Upload(filename string, data []byte, accountID *string) (*Batch, error) {
@@ -156,15 +224,17 @@ func (s *Service) Detect(batchID string, kind importer.Kind, filename string, da
 			det.HasHeader = true
 			det.Sample = sampleTable(table, detectionSampleLines+1)
 		}
+		det.fillValues(table, true)
 		if m, schema := s.matchSavedSchema(kind, table); schema != nil {
 			return s.applySavedSchema(batchID, m, schema, data, det)
 		}
 		if len(table) > 0 {
-			m := importer.AutoMapping(kind, table[0], nil)
+			m := importer.AutoMapping(kind, table[0], sampleTable(table[1:], 20))
 			det.Columns = m.Columns
 			det.HasHeader = true
 			det.Delimiter = delim
 			det.Confidence = 0.5
+			det.autoKinds(m)
 		}
 	case importer.KindXLSX:
 		sheets, table, err := importer.ReadXLSX(data, "")
@@ -176,13 +246,15 @@ func (s *Service) Detect(batchID string, kind importer.Kind, filename string, da
 			det.HasHeader = true
 			det.Sample = sampleTable(table, detectionSampleLines+1)
 		}
+		det.fillValues(table, true)
 		if m, schema := s.matchSavedSchema(kind, table); schema != nil {
 			return s.applySavedSchema(batchID, m, schema, data, det)
 		}
 		if len(table) > 0 {
-			m := importer.AutoMapping(kind, table[0], nil)
+			m := importer.AutoMapping(kind, table[0], sampleTable(table[1:], 20))
 			det.Columns = m.Columns
 			det.Confidence = 0.5
+			det.autoKinds(m)
 		}
 	case importer.KindQIF, importer.KindOFX:
 		table, err := importer.StructuredTable(kind, data)
@@ -218,7 +290,7 @@ func (s *Service) applySavedSchema(batchID string, m *importer.Mapping, schema *
 	det.MatchedSchema = schema.Name
 	det.BankHint = schema.BankHint
 	det.DateFormat = m.DateFormat
-	det.Amount, det.FXRates = m.Amount, m.FXRates
+	det.Amount, det.FXRates, det.Kinds = m.Amount, m.FXRates, m.Kinds
 	if schema.AccountID != nil {
 		if _, err := s.DB.Exec(`UPDATE import_batches SET account_id = ? WHERE id = ?`, *schema.AccountID, batchID); err != nil {
 			return nil, err
@@ -268,8 +340,16 @@ func (s *Service) applyMapping(batchID string, m *importer.Mapping, data []byte,
 		// The header sample is the schema fingerprint, so take it from the
 		// sheet actually parsed.
 		det.Sample = sampleTable(table, detectionSampleLines+1)
+		if kind != importer.KindPDF {
+			det.fillValues(table, m.HasHeader)
+		}
 		if err := s.storeDetection(batchID, det); err != nil {
 			return nil, err
+		}
+	}
+	for v, k := range m.Kinds {
+		if !importer.ValidKind(k) {
+			return nil, &ValidationError{Message: fmt.Sprintf("%q isn't a kind of activity (type %q)", k, v)}
 		}
 	}
 	target := s.targetCurrency(batch)
@@ -390,6 +470,7 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 		if _, err := tx.Exec(`DELETE FROM import_staging WHERE batch_id = ?`, batchID); err != nil {
 			return err
 		}
+		preset := kindCategories(tx)
 		for _, r := range rows {
 			stagingID := util.NewID()
 			// Some banks (Chase) export text HTML-escaped: "Marks &amp; Spencer".
@@ -402,13 +483,20 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 			if r.OrigCurrency != "" {
 				origAmount, origCur = r.OrigAmountMinor, r.OrigCurrency
 			}
+			// A row whose type says what it is is categorised by that:
+			// the categoriser leaves rows set by the user alone.
+			var catID any
+			source, needs := core.CategorySourceNone, 1
+			if c := preset[presetKey(r.Kind, r.AmountMinor)]; c != "" {
+				catID, source, needs = c, core.CategorySourceUser, 0
+			}
 			if _, err := tx.Exec(`INSERT INTO import_staging
 				(id, batch_id, line_no, date, description, amount_minor, currency, source_text, destination_text, duplicate_of, raw, category_source, needs_review, created_at,
-				 original_amount_minor, original_currency)
-				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				 original_amount_minor, original_currency, kind, proposed_category_id)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 				stagingID, batchID, r.Line, r.Date, r.Description, r.AmountMinor, r.Currency,
-				r.SourceText, r.DestinationText, dup, string(raw), core.CategorySourceNone, 1, util.NowStr(),
-				origAmount, origCur); err != nil {
+				r.SourceText, r.DestinationText, dup, string(raw), source, needs, util.NowStr(),
+				origAmount, origCur, r.Kind, catID); err != nil {
 				return err
 			}
 			count++
@@ -416,6 +504,55 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 		return nil
 	})
 	return count, err
+}
+
+// System categories a row's kind decides: money paid in or taken out is a
+// transfer, dividends and interest received are income.
+const (
+	sysIncome   = "c-system-income"
+	sysInternal = "c-system-internal"
+)
+
+// kindCategories are the categories rows of each kind are put in, keyed by
+// presetKey; a system category that's somehow missing isn't used.
+func kindCategories(tx *sql.Tx) map[string]string {
+	out := map[string]string{}
+	have := func(id string) bool {
+		var n int
+		_ = tx.QueryRow(`SELECT COUNT(*) FROM categories WHERE id = ? AND deleted_at IS NULL`, id).Scan(&n)
+		return n > 0
+	}
+	if have(sysInternal) {
+		out[importer.KindDeposit], out[importer.KindWithdrawal] = sysInternal, sysInternal
+	}
+	if have(sysIncome) {
+		out[importer.KindDividend], out[importer.KindInterest] = sysIncome, sysIncome
+	}
+	return out
+}
+
+// presetKey is the kindCategories key for a row: interest charged rather
+// than received is left to be categorised like any other spending.
+func presetKey(kind string, amount int64) string {
+	if amount < 0 && (kind == importer.KindInterest || kind == importer.KindDividend) {
+		return ""
+	}
+	return kind
+}
+
+// txKind is what a staged row's kind (an importer kind) is kept as on its
+// transaction:
+// deposits and withdrawals are transfers, which say that already.
+func txKind(k string) string {
+	switch k {
+	case importer.KindDividend:
+		return core.KindDividend
+	case importer.KindInterest:
+		return core.KindInterest
+	case importer.KindFee:
+		return core.KindFee
+	}
+	return ""
 }
 
 // duplicateOf is the id of a transaction already in the account that a
@@ -603,7 +740,7 @@ func (s *Service) ApplySchemaPublic(batchID string, m *importer.Mapping, data []
 	det.Delimiter = m.Delimiter
 	det.Columns = m.Columns
 	det.DateFormat = mappingDateFormat(m)
-	det.Amount, det.FXRates = m.Amount, m.FXRates
+	det.Amount, det.FXRates, det.Kinds = m.Amount, m.FXRates, m.Kinds
 	det.MatchedSchema = ""
 	return s.applyMapping(batchID, m, data, nil, det)
 }
@@ -674,13 +811,14 @@ type StagedRow struct {
 	SuggestedConfidence   *float64 `json:"suggested_confidence,omitempty"`
 	OriginalAmountMinor   *int64   `json:"original_amount_minor,omitempty"`
 	OriginalCurrency      string   `json:"original_currency,omitempty"`
+	Kind                  string   `json:"kind,omitempty"`
 }
 
 func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsReview, duplicates int, err error) {
 	brows, e := s.DB.Query(`SELECT st.id, st.line_no, st.date, st.description, st.destination_text, st.amount_minor, st.currency,
 		st.proposed_category_id, COALESCE(c.name,''), st.category_source, st.category_confidence, st.needs_review, st.duplicate_of,
 		st.suggested_category_id, COALESCE(sc.name,''), st.suggested_confidence,
-		st.original_amount_minor, COALESCE(st.original_currency, '')
+		st.original_amount_minor, COALESCE(st.original_currency, ''), st.kind
 		FROM import_staging st
 		LEFT JOIN categories c ON c.id = st.proposed_category_id
 		LEFT JOIN categories sc ON sc.id = st.suggested_category_id
@@ -696,7 +834,7 @@ func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsRev
 		var needs int
 		if e := brows.Scan(&r.ID, &r.Line, &r.Date, &r.Description, &r.Destination, &r.AmountMinor, &r.Currency,
 			&catID, &r.CategoryName, &r.CategorySource, &conf, &needs, &dup,
-			&sugID, &r.SuggestedCategoryName, &sugConf, &r.OriginalAmountMinor, &r.OriginalCurrency); e != nil {
+			&sugID, &r.SuggestedCategoryName, &sugConf, &r.OriginalAmountMinor, &r.OriginalCurrency, &r.Kind); e != nil {
 			return nil, 0, 0, 0, e
 		}
 		r.Type = typeFor(r.AmountMinor)
@@ -888,7 +1026,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			return &ValidationError{Message: "This import has already been confirmed or cancelled, perhaps on another device."}
 		}
 		rows, err := tx.Query(`SELECT id, line_no, date, description, amount_minor, currency, source_text, destination_text, proposed_category_id, duplicate_of, raw,
-			original_amount_minor, COALESCE(original_currency, '')
+			original_amount_minor, COALESCE(original_currency, ''), kind
 			FROM import_staging WHERE batch_id = ? ORDER BY line_no ASC`, batchID)
 		if err != nil {
 			return err
@@ -904,6 +1042,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			raw                            string
 			origAmount                     *int64
 			origCurrency                   string
+			kind                           string
 		}
 		var rowsData []stagedRow
 		for rows.Next() {
@@ -911,7 +1050,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			var catID, dup sql.NullString
 			var orig sql.NullInt64
 			if err := rows.Scan(&r.id, &r.line, &r.date, &r.desc, &r.amount, &r.currency, &r.sourceText, &r.destText, &catID, &dup, &r.raw,
-				&orig, &r.origCurrency); err != nil {
+				&orig, &r.origCurrency, &r.kind); err != nil {
 				rows.Close()
 				return err
 			}
@@ -946,6 +1085,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 				SourceText:     r.sourceText, DestinationText: r.destText,
 				ImportBatchID: &batchID, DedupeHash: repos.DedupeHash(accountID, r.date, r.amount, r.desc),
 				OriginalAmountMinor: r.origAmount, OriginalCurrency: r.origCurrency,
+				Kind: txKind(r.kind),
 			}
 			if r.categoryID == nil {
 				t.CategorySource = core.CategorySourceNone
@@ -1026,7 +1166,7 @@ func (s *Service) rememberSchema(batchID string, batch *core.ImportBatch, accoun
 		HasHeader: det.HasHeader, Delimiter: det.Delimiter,
 		Columns: det.Columns, BankHint: det.BankHint,
 		DateFormat: det.DateFormat, Confidence: det.Confidence,
-		Amount: det.Amount, FXRates: det.FXRates,
+		Amount: det.Amount, FXRates: det.FXRates, Kinds: det.Kinds,
 	}
 	schema, err := s.saveSchema(name, det.BankHint, &m, det.Sample[0], det.Confidence, &accountID)
 	if err != nil {

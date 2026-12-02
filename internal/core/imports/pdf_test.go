@@ -98,3 +98,56 @@ func TestParsePDFReply(t *testing.T) {
 		t.Fatal("a date that isn't YYYY-MM-DD was taken")
 	}
 }
+
+// fixedReply answers every request with the same text.
+type fixedReply string
+
+func (fixedReply) Name() string { return "fixed" }
+
+func (f fixedReply) CompleteStructured(*ai.StructuredRequest) (string, *ai.Usage, error) {
+	return string(f), &ai.Usage{}, nil
+}
+
+// An investment account's statement: the model says what each row is;
+// trades are left out (though they count towards the cash balance check),
+// dividends and top-ups come in as such.
+func TestPDFInvestmentStatementKinds(t *testing.T) {
+	s := newTestService(t)
+	const ts = "2026-01-01T00:00:00Z"
+	mustExec(t, s, `INSERT INTO accounts (id, name, type, color, currency, created_at, updated_at)
+		VALUES ('isa', 'ISA', 'savings', '#0e6f51', 'GBP', ?, ?)`, ts, ts)
+	s.DocProvider, s.DocReadsPDF = fixedReply(`{"statement":{"institution":"Broker","currency":"GBP",
+		"period_start":"2026-06-01","period_end":"2026-06-30","opening_balance":"10.00","closing_balance":"25.00"},
+		"transactions":[["2026-06-02","Top up","500.00","","","deposit"],
+			["2026-06-03","Example Trust","-490.00","","","trade"],
+			["2026-06-20","Example Trust","5.00","","","dividend"],
+			["2026-06-30","Platform fee","-1.50","","","fee"],
+			["2026-06-30","Interest","1.50","","","interest"],
+			["2026-06-30","Odd row","0.00","","","nonsense"]]}`), true
+	acc := "isa"
+	b, err := s.UploadPDFs([]NamedFile{pdfFile("June.pdf")}, &acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err = s.ExtractPDFs(context.Background(), b.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := b.Detection.Statements[0]; st.Mismatch {
+		t.Errorf("statement check = %+v", st)
+	}
+	if b.Rows != 5 {
+		t.Fatalf("staged %d rows, want the trade left out", b.Rows)
+	}
+	rows, _, _, _, err := s.Review(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, r := range rows {
+		kinds[r.Description] = r.Kind
+	}
+	if kinds["Top up"] != "deposit" || kinds["Example Trust"] != "dividend" || kinds["Platform fee"] != "fee" ||
+		kinds["Interest"] != "interest" || kinds["Odd row"] != "" {
+		t.Errorf("kinds = %v", kinds)
+	}
+}

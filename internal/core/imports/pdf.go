@@ -54,7 +54,14 @@ type PDFStatement struct {
 }
 
 // The columns every PDF's rows are put in, and the mapping that reads them.
-var pdfHeader = []string{"Date", "Description", "Amount", "Currency", "Original amount", "Original currency", "Statement"}
+var pdfHeader = []string{"Date", "Description", "Amount", "Currency", "Original amount", "Original currency", "Statement", "Type"}
+
+// pdfKinds are the types the model gives a savings or investment
+// statement's rows (see the statement_extraction prompt), and what each is.
+var pdfKinds = map[string]string{
+	"deposit": importer.KindDeposit, "withdrawal": importer.KindWithdrawal, "dividend": importer.KindDividend,
+	"interest": importer.KindInterest, "fee": importer.KindFee, "trade": importer.KindSkip,
+}
 
 func pdfMapping() *importer.Mapping {
 	return &importer.Mapping{
@@ -67,7 +74,9 @@ func pdfMapping() *importer.Mapping {
 			{Source: "Original amount", Role: importer.RoleOrigAmount},
 			{Source: "Original currency", Role: importer.RoleOrigCurrency},
 			{Source: "Statement", Role: importer.RoleIgnore},
+			{Source: "Type", Role: importer.RoleTypeHint},
 		},
+		Kinds: pdfKinds,
 	}
 }
 
@@ -290,8 +299,8 @@ func unzipPDFs(data []byte) ([]NamedFile, error) {
 }
 
 // pdfReply is what the model sends back for one statement. Each transaction
-// is [date, description, amount, original amount, original currency], amounts
-// as decimal strings, so a long statement fits the reply.
+// is [date, description, amount, original amount, original currency, type],
+// amounts as decimal strings, so a long statement fits the reply.
 type pdfReply struct {
 	Statement struct {
 		Institution string      `json:"institution"`
@@ -390,7 +399,11 @@ func parsePDFReply(out, file string) ([][]string, PDFStatement, error) {
 		if orig == "" || origCC == "" || origCC == cc {
 			orig, origCC = "", ""
 		}
-		rows = append(rows, []string{date, desc, amt.FloatString(2), cc, orig, origCC, file})
+		typ := strings.ToLower(cell(5))
+		if _, ok := pdfKinds[typ]; !ok {
+			typ = ""
+		}
+		rows = append(rows, []string{date, desc, amt.FloatString(2), cc, orig, origCC, file, typ})
 	}
 	st.Rows = len(rows)
 	st.Sum = sum.FloatString(2)
