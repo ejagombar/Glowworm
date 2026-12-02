@@ -79,6 +79,12 @@ func (x *Executor) Apply(tx *sql.Tx, ent *audit.AuditRow, reapply bool) error {
 	case "valuation.created", "valuation.deleted":
 		return x.setValuation(tx, str(revert["valuation_id"]), (ent.Action == "valuation.created") == reapply)
 
+	case "holding.recorded":
+		return setLive(tx, "holding_events", "holding", str(revert["holding_event_id"]), reapply)
+
+	case "price.recorded":
+		return setLive(tx, "instrument_prices", "price", str(revert["price_id"]), reapply)
+
 	case "category.created":
 		id := str(revert["category_id"])
 		if reapply {
@@ -330,7 +336,17 @@ func (x *Executor) applyImportConfirmed(tx *sql.Tx, ent *audit.AuditRow, revert 
 		return fmt.Errorf("auditexec: batch id missing in payload")
 	}
 	if reapply {
-		// Bring back the rows the undo removed (it stamped them all at once).
+		// Bring back the trades and rows the undo removed (it stamped them
+		// all at once).
+		var tradeStamp sql.NullString
+		if err := tx.QueryRow(`SELECT MAX(deleted_at) FROM holding_events WHERE import_batch_id = ?`, batchID).Scan(&tradeStamp); err != nil {
+			return err
+		}
+		if tradeStamp.Valid {
+			if _, err := tx.Exec(`UPDATE holding_events SET deleted_at = NULL WHERE import_batch_id = ? AND deleted_at = ?`, batchID, tradeStamp.String); err != nil {
+				return err
+			}
+		}
 		var stamp sql.NullString
 		if err := tx.QueryRow(`SELECT MAX(deleted_at) FROM transactions WHERE import_batch_id = ?`, batchID).Scan(&stamp); err != nil {
 			return err
@@ -372,7 +388,11 @@ func (x *Executor) applyImportConfirmed(tx *sql.Tx, ent *audit.AuditRow, revert 
 			broken = append(broken, tr)
 		}
 	}
-	if _, err := tx.Exec(`UPDATE transactions SET deleted_at = ? WHERE import_batch_id = ? AND deleted_at IS NULL`, util.NowStr(), batchID); err != nil {
+	now := util.NowStr()
+	if _, err := tx.Exec(`UPDATE transactions SET deleted_at = ? WHERE import_batch_id = ? AND deleted_at IS NULL`, now, batchID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE holding_events SET deleted_at = ? WHERE import_batch_id = ? AND deleted_at IS NULL`, now, batchID); err != nil {
 		return err
 	}
 	return x.remember(tx, ent, revert, broken)
@@ -415,6 +435,10 @@ func (x *Executor) applyImportMove(tx *sql.Tx, revert map[string]any, from, to s
 	}
 	if kept == len(ids) && kept > 0 {
 		return conflict("none of its transactions are where it left them")
+	}
+	if _, err := tx.Exec(`UPDATE holding_events SET account_id = ?, updated_at = ? WHERE import_batch_id = ? AND account_id = ? AND deleted_at IS NULL`,
+		to, util.NowStr(), batchID, from); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`UPDATE import_batches SET account_id = ? WHERE id = ?`, to, batchID); err != nil {
 		return err

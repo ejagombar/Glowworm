@@ -8,6 +8,7 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core"
 	"github.com/ejagombar/Glowworm/internal/core/audit"
 	"github.com/ejagombar/Glowworm/internal/store/repos"
+	"github.com/ejagombar/Glowworm/internal/util"
 )
 
 // expect refuses to delete or bring back a record that isn't as the entry
@@ -228,6 +229,23 @@ func (x *Executor) restoreCategory(tx *sql.Tx, id string, before map[string]any)
 		c.Type = core.CategorySpend
 	}
 	return x.Categories.CreateWithID(tx, c)
+}
+
+// setLive removes or brings back a soft-deleted row of table (a recorded
+// holding or price).
+func setLive(tx *sql.Tx, table, what, id string, live bool) error {
+	if id == "" {
+		return fmt.Errorf("auditexec: no %s id in payload", what)
+	}
+	if err := expect(tx, table, what, id, !live); err != nil {
+		return err
+	}
+	var stamp any
+	if !live {
+		stamp = util.NowStr()
+	}
+	_, err := tx.Exec(`UPDATE `+table+` SET deleted_at = ? WHERE id = ?`, stamp, id)
+	return err
 }
 
 // setValuation removes or brings back a dated account value.
