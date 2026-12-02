@@ -85,8 +85,13 @@ type Row struct {
 	DestinationText string
 	TypeHint        string
 	// Kind is what the mapping's Kinds made of TypeHint: one of the Kind*
-	// constants, never KindSkip (those rows are left out).
+	// constants, never KindSkip or KindTrade (a trade is a buy or a sell).
 	Kind string
+	// The investment a trade or dividend is in, and a trade's quantity (in
+	// hundred-millionths of a unit, positive) and price per unit as
+	// written.
+	ISIN, Ticker, Price string
+	Quantity            int64
 	// OrigAmountMinor/OrigCurrency: what was actually paid when it wasn't in
 	// the account's currency (signed like AmountMinor).
 	OrigAmountMinor int64

@@ -9,10 +9,11 @@ import (
 func TestGuessKind(t *testing.T) {
 	for v, want := range map[string]string{
 		"DIVIDEND": KindDividend, "INTEREST_FROM_CASH": KindInterest, "TOP_UP": KindDeposit,
-		"WITHDRAWAL": KindWithdrawal, "BUY": KindSkip, "SELL": KindSkip, "STOCK_SPLIT": KindSkip,
+		"WITHDRAWAL": KindWithdrawal, "BUY": KindTrade, "SELL": KindTrade, "STOCK_SPLIT": KindSkip,
+		"ORDER": KindTrade, "Market buy": KindTrade, "Dividend (Ordinary)": KindDividend, "Interest on cash": KindInterest,
 		"FEE": KindFee, "Div": KindDividend, "Contribution": KindDeposit,
 		// A current account's types mean nothing in particular.
-		"Card payment": KindNone, "Standing order": KindNone, "Pot transfer": KindNone,
+		"Card payment": KindNone, "Standing order": KindNone, "Standing Order": KindNone, "Pot transfer": KindNone,
 		"Faster payment": KindNone, "Direct Debit": KindNone, "": KindNone,
 	} {
 		if got := GuessKind(v); got != want {
@@ -87,5 +88,81 @@ func TestParseRowsKinds(t *testing.T) {
 	}
 	if len(rows) != 6 || rows[3].Kind != "" || rows[3].AmountMinor != 499 {
 		t.Errorf("without kinds: %d rows, fee row %+v", len(rows), rows[3])
+	}
+}
+
+// A trade comes in as a buy or sell with its investment, quantity and
+// price; the side column says which even when the type doesn't.
+func TestParseRowsTrades(t *testing.T) {
+	table, _, err := ReadCSV(testdata(t, "broker-activity.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := AutoMapping(KindCSV, table[0], table[1:])
+	m.Kinds = map[string]string{"BUY": KindTrade}
+	rows, err := ParseRows(m, table, "GBP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buy *Row
+	for i := range rows {
+		if rows[i].Kind == KindBuy {
+			buy = &rows[i]
+		}
+	}
+	if buy == nil || buy.AmountMinor != -99000 || buy.Quantity != 100*QuantityScale || buy.Price != "9.90" ||
+		buy.ISIN != "GB0000000001" || buy.Ticker != "EXT" || buy.Description != "Example Trust" {
+		t.Fatalf("buy = %+v", buy)
+	}
+
+	// Freetrade-style: the type says ORDER, the side column says which.
+	for i := 1; i < len(table); i++ {
+		if table[i][1] == "BUY" {
+			table[i][1], table[i][5] = "ORDER", "SELL"
+		}
+	}
+	m.Kinds = map[string]string{"ORDER": KindTrade}
+	rows, err = ParseRows(m, table, "GBP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range rows {
+		if r.Kind == KindSell && r.AmountMinor == 99000 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no sell read from the side column: %+v", rows)
+	}
+}
+
+func TestAutoMappingTrading212(t *testing.T) {
+	h := []string{"Action", "Time", "ISIN", "Ticker", "Name", "No. of shares", "Price / share", "Currency (Price / share)",
+		"Exchange rate", "Result", "Currency (Result)", "Total", "Currency (Total)", "Notes", "ID"}
+	m := AutoMapping(KindCSV, h, nil)
+	got := map[string]string{}
+	for _, c := range m.Columns {
+		got[c.Role] = c.Source
+	}
+	for role, col := range map[string]string{RoleTypeHint: "Action", RoleDate: "Time", RoleISIN: "ISIN", RoleTicker: "Ticker",
+		RoleDesc: "Name", RoleQuantity: "No. of shares", RolePrice: "Price / share", RoleAmount: "Total"} {
+		if got[role] != col {
+			t.Errorf("%s = %q, want %q", role, got[role], col)
+		}
+	}
+}
+
+func TestQuantities(t *testing.T) {
+	for in, want := range map[string]int64{"12": 12 * QuantityScale, "0.25000000": QuantityScale / 4, "1,200.5": 120050000000, "-3": -3 * QuantityScale, "0.123456789": 12345678} {
+		if got, err := ParseQuantity(in); err != nil || got != want {
+			t.Errorf("ParseQuantity(%q) = %d, %v", in, got, err)
+		}
+	}
+	if _, err := ParseQuantity("abc"); err == nil {
+		t.Error("abc read as a quantity")
+	}
+	if FormatQuantity(1250000000) != "12.5" || FormatQuantity(3*QuantityScale) != "3" {
+		t.Errorf("FormatQuantity = %s, %s", FormatQuantity(1250000000), FormatQuantity(3*QuantityScale))
 	}
 }

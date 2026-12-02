@@ -26,6 +26,13 @@ const (
 	// amount" / "Local currency").
 	RoleOrigAmount   = "original_amount"
 	RoleOrigCurrency = "original_currency"
+	// An investment's identifiers, a trade's quantity and price per unit,
+	// and a buy/sell column (activity exports).
+	RoleISIN     = "isin"
+	RoleTicker   = "ticker"
+	RoleQuantity = "quantity"
+	RolePrice    = "price"
+	RoleSide     = "side"
 )
 
 // Amount sign conventions for a single amount column.
@@ -130,6 +137,7 @@ func ParseRows(m *Mapping, table [][]string, currency string) ([]Row, error) {
 	for line, rec := range tableRecords(table, m) {
 		row := Row{Line: line + lineOffset, Raw: map[string]string{}, Currency: currency}
 		var descParts []string
+		side := ""
 		amountSet := false
 		for _, col := range m.Columns {
 			i, ok := idx[col.Source]
@@ -213,6 +221,22 @@ func ParseRows(m *Mapping, table [][]string, currency string) ([]Row, error) {
 				row.Currency = strings.ToUpper(val)
 			case RoleTypeHint:
 				row.TypeHint = val
+			case RoleISIN:
+				row.ISIN = strings.ToUpper(val)
+			case RoleTicker:
+				row.Ticker = val
+			case RolePrice:
+				row.Price = val
+			case RoleQuantity:
+				if val != "" {
+					q, err := ParseQuantity(val)
+					if err != nil {
+						return nil, &ParseError{Line: row.Line, Message: err.Error()}
+					}
+					row.Quantity = q
+				}
+			case RoleSide:
+				side = val
 			case RoleSource:
 				row.SourceText = val
 			case RoleDestination:
@@ -229,7 +253,21 @@ func ParseRows(m *Mapping, table [][]string, currency string) ([]Row, error) {
 		}
 		if m.Kinds != nil {
 			row.Kind = m.KindOf(row.TypeHint)
-			if row.Kind == KindSkip {
+			if row.Kind == KindTrade {
+				row.Kind = firstNonEmpty(tradeSide(side), tradeSide(row.TypeHint))
+				switch {
+				case row.Kind != "":
+				case row.AmountMinor < 0: // as the statement signs it: money out buys
+					row.Kind = KindBuy
+				case row.AmountMinor > 0:
+					row.Kind = KindSell
+				default:
+					row.Kind = KindSkip
+				}
+			}
+			// A trade with no quantity can't be counted: it's left out, as
+			// before trades were read.
+			if row.Kind == KindSkip || IsTrade(row.Kind) && row.Quantity == 0 {
 				continue
 			}
 		}
@@ -250,10 +288,13 @@ func ParseRows(m *Mapping, table [][]string, currency string) ([]Row, error) {
 		// exports often give every amount as a positive size. Interest
 		// goes either way (received, or charged on a card).
 		switch row.Kind {
-		case KindDeposit, KindDividend:
+		case KindDeposit, KindDividend, KindSell:
 			row.AmountMinor = abs64(row.AmountMinor)
-		case KindWithdrawal, KindFee:
+		case KindWithdrawal, KindFee, KindBuy:
 			row.AmountMinor = -abs64(row.AmountMinor)
+		}
+		if row.Quantity < 0 {
+			row.Quantity = -row.Quantity
 		}
 		// The original amount takes the row's direction.
 		if row.OrigAmountMinor != 0 && row.AmountMinor < 0 {
@@ -372,7 +413,8 @@ func AutoMapping(kind Kind, headers []string, sample [][]string) *Mapping {
 
 // singleRole are the roles only one column takes.
 var singleRole = map[string]bool{RoleDate: true, RoleDesc: true, RoleAmount: true, RoleCurrency: true,
-	RoleTypeHint: true, RoleBalance: true, RoleOrigAmount: true, RoleOrigCurrency: true}
+	RoleTypeHint: true, RoleBalance: true, RoleOrigAmount: true, RoleOrigCurrency: true,
+	RoleISIN: true, RoleTicker: true, RoleQuantity: true, RolePrice: true, RoleSide: true}
 
 // qualifierWords in a header say the column is about something besides
 // the transaction's own date, amount or currency: a dividend's ex date, a
@@ -407,19 +449,29 @@ func columnRank(headers []string, sample [][]string, i int) float64 {
 func roleFor(h string) string {
 	l := strings.ToLower(strings.TrimSpace(h))
 	switch {
+	case l == "isin":
+		return RoleISIN
+	case l == "ticker" || l == "symbol" || l == "epic":
+		return RoleTicker
+	case strings.Contains(l, "quantity") || l == "units" || strings.Contains(l, "no. of shares") || l == "shares":
+		return RoleQuantity
+	case strings.Contains(l, "buy") && strings.Contains(l, "sell"), l == "side":
+		return RoleSide
+	case strings.HasPrefix(l, "price"):
+		return RolePrice
 	case strings.Contains(l, "local") && strings.Contains(l, "currency"),
 		strings.Contains(l, "original") && strings.Contains(l, "currency"):
 		return RoleOrigCurrency
 	case strings.Contains(l, "local") && strings.Contains(l, "amount"),
 		strings.Contains(l, "original") && strings.Contains(l, "amount"):
 		return RoleOrigAmount
-	case strings.Contains(l, "date") || l == "posted" || l == "transaction date" || l == "timestamp" || l == "time stamp":
+	case strings.Contains(l, "date") || l == "posted" || l == "transaction date" || l == "timestamp" || l == "time stamp" || l == "time":
 		return RoleDate
 	case strings.Contains(l, "description") || strings.Contains(l, "narrative") || strings.Contains(l, "details") || strings.Contains(l, "payee") || strings.Contains(l, "name") || strings.Contains(l, "merchant") || l == "title":
 		return RoleDesc
 	case strings.Contains(l, "memo") || strings.Contains(l, "note"):
 		return RoleMemo
-	case strings.Contains(l, "amount") || l == "value" || l == "amt" || l == "billed" || l == "charged":
+	case strings.Contains(l, "amount") || l == "value" || l == "amt" || l == "billed" || l == "charged" || l == "total":
 		return RoleAmount
 	case strings.Contains(l, "paid in") || strings.Contains(l, "money in") || strings.Contains(l, "credit") || strings.Contains(l, "deposit") || strings.Contains(l, "dividend") || strings.Contains(l, "interest"):
 		return RoleAmountIn
@@ -429,7 +481,7 @@ func roleFor(h string) string {
 		return RoleBalance
 	case strings.Contains(l, "currency") || l == "curr" || l == "ccy":
 		return RoleCurrency
-	case strings.Contains(l, "type"):
+	case strings.Contains(l, "type") || l == "action":
 		return RoleTypeHint
 	}
 	return RoleIgnore
