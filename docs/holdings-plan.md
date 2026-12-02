@@ -1,8 +1,8 @@
 # Plan: individual holdings in savings accounts
 
-Status: draft for discussion (2026-12-02). Part 1 (transaction kinds,
+Status: first slice built (2026-12-02). Part 1 (transaction kinds,
 dividends/interest/fees vs growth on the Savings page) is built; this
-covers part 2.
+covers part 2. See "Decisions" and "Built so far" at the end.
 
 ## Goal
 
@@ -112,3 +112,51 @@ Following the widgets-first rule:
    come as plain income. Is that the right reading?
 6. **Tax.** Average-cost gains are enough for an ISA/SIPP. Does the GIA
    need proper CGT reporting (same-day and 30-day rules)?
+
+## Decisions (2026-12-02)
+
+1. **Prices: manual entry only** for now, which keeps the app independent
+   of any one market or data provider. Prices also come from trades (the
+   price paid), and later from statements.
+2. **Opening positions: both.** A holding can be recorded by hand (units
+   on a day, cost optional) and will be read from statements' holdings
+   tables.
+3. **Recorded values win.** A recorded holding sets the units on its day,
+   overriding what trades add up to; a recorded price beats a trade's on
+   the same day; a recorded balance stays the account's value.
+4. **Providers:** Freetrade, Hargreaves Lansdown, Nest, Aviva, Trading 212,
+   interactive investor and others. Imports stay format-agnostic: each
+   file's columns are mapped once and remembered.
+5. **Tax is out of scope** (CGT, ISA allowances, pension tax relief), as
+   it would tie the app to one country. Coming back to it needs a design
+   for several countries' tax products first.
+
+The data model ended up simpler than sketched above: one
+`holding_events` table holds buys, sells and recorded holdings (`type`
+`buy`/`sell`/`holding`), `instrument_prices` holds recorded prices, and
+splits are handled by recording the holding after them. Instrument type,
+currency and SEDOL can be added when something needs them.
+
+## Built so far
+
+- Migration 0003: `instruments`, `holding_events`, `instrument_prices`,
+  `transactions.instrument_id`, `import_staging.holding`. Additive.
+- Imports: a type value can mean "Buy or sell"; ISIN, ticker, units,
+  price and side columns are read (auto-detected, and offered for formats
+  saved before). Confirming records trades in a savings account and links
+  dividends to their investment (ISIN, then ticker, then name).
+- Savings card: each holding's units, latest price, value, gain (average
+  cost) and dividends; forms to record a holding and set a price. Both
+  are undoable from History.
+- `holdings` derived table for queries and widgets.
+- Account delete/restore keeps holdings.
+
+## Next
+
+- Read holdings tables and trades from PDF statements (HL), giving
+  prices and opening positions.
+- Computed account value from holdings + cash, filling the days between
+  recorded balances (needs the cash side: deposits, withdrawals,
+  dividends, interest, fees, buys and sells).
+- `holding_periods` derived table (value over time per holding).
+- Correcting or deleting a single trade or recorded holding.
