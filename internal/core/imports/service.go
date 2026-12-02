@@ -18,6 +18,7 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core"
 	"github.com/ejagombar/Glowworm/internal/core/audit"
 	"github.com/ejagombar/Glowworm/internal/core/categoriser"
+	"github.com/ejagombar/Glowworm/internal/core/holdings"
 	"github.com/ejagombar/Glowworm/internal/fx"
 	"github.com/ejagombar/Glowworm/internal/importer"
 	"github.com/ejagombar/Glowworm/internal/store"
@@ -490,13 +491,18 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 			if c := preset[presetKey(r.Kind, r.AmountMinor)]; c != "" {
 				catID, source, needs = c, core.CategorySourceUser, 0
 			}
+			// A trade isn't a transaction: nothing to categorise, and it's
+			// checked for repeats when it's confirmed.
+			if importer.IsTrade(r.Kind) {
+				dup, needs = nil, 0
+			}
 			if _, err := tx.Exec(`INSERT INTO import_staging
 				(id, batch_id, line_no, date, description, amount_minor, currency, source_text, destination_text, duplicate_of, raw, category_source, needs_review, created_at,
-				 original_amount_minor, original_currency, kind, proposed_category_id)
-				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				 original_amount_minor, original_currency, kind, proposed_category_id, holding)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 				stagingID, batchID, r.Line, r.Date, r.Description, r.AmountMinor, r.Currency,
 				r.SourceText, r.DestinationText, dup, string(raw), source, needs, util.NowStr(),
-				origAmount, origCur, r.Kind, catID); err != nil {
+				origAmount, origCur, r.Kind, catID, stagedHoldingOf(r)); err != nil {
 				return err
 			}
 			count++
@@ -504,6 +510,26 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 		return nil
 	})
 	return count, err
+}
+
+// stagedHolding is a staged trade's or dividend's investment, and a
+// trade's quantity and price (import_staging.holding).
+type stagedHolding struct {
+	holdings.Ident
+	Quantity int64  `json:"quantity,omitempty"`
+	Price    string `json:"price,omitempty"`
+}
+
+func stagedHoldingOf(r importer.Row) string {
+	if !importer.IsTrade(r.Kind) && r.Kind != importer.KindDividend {
+		return ""
+	}
+	h := stagedHolding{Ident: holdings.Ident{Name: r.Description, ISIN: r.ISIN, Ticker: r.Ticker}}
+	if importer.IsTrade(r.Kind) {
+		h.Quantity, h.Price = r.Quantity, r.Price
+	}
+	b, _ := json.Marshal(h)
+	return string(b)
 }
 
 // System categories a row's kind decides: money paid in or taken out is a
@@ -1026,7 +1052,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			return &ValidationError{Message: "This import has already been confirmed or cancelled, perhaps on another device."}
 		}
 		rows, err := tx.Query(`SELECT id, line_no, date, description, amount_minor, currency, source_text, destination_text, proposed_category_id, duplicate_of, raw,
-			original_amount_minor, COALESCE(original_currency, ''), kind
+			original_amount_minor, COALESCE(original_currency, ''), kind, holding
 			FROM import_staging WHERE batch_id = ? ORDER BY line_no ASC`, batchID)
 		if err != nil {
 			return err
@@ -1042,7 +1068,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			raw                            string
 			origAmount                     *int64
 			origCurrency                   string
-			kind                           string
+			kind, holding                  string
 		}
 		var rowsData []stagedRow
 		for rows.Next() {
@@ -1050,7 +1076,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			var catID, dup sql.NullString
 			var orig sql.NullInt64
 			if err := rows.Scan(&r.id, &r.line, &r.date, &r.desc, &r.amount, &r.currency, &r.sourceText, &r.destText, &catID, &dup, &r.raw,
-				&orig, &r.origCurrency, &r.kind); err != nil {
+				&orig, &r.origCurrency, &r.kind, &r.holding); err != nil {
 				rows.Close()
 				return err
 			}
@@ -1070,11 +1096,49 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 		}
 		rows.Close()
 
-		imported := 0
+		imported, traded := 0, 0
 		perCategory := map[string]int{}
 		var firstDate, lastDate string
+		span := func(date string) {
+			if firstDate == "" || date < firstDate {
+				firstDate = date
+			}
+			if date > lastDate {
+				lastDate = date
+			}
+		}
+		var accountType string
+		_ = tx.QueryRow(`SELECT type FROM accounts WHERE id = ?`, accountID).Scan(&accountType)
 		for _, r := range rowsData {
 			if r.duplicateOf != nil {
+				continue
+			}
+			var sh stagedHolding
+			if r.holding != "" {
+				_ = json.Unmarshal([]byte(r.holding), &sh)
+			}
+			// Trades go into the account's holdings (savings accounts
+			// only), not its transactions.
+			if importer.IsTrade(r.kind) {
+				if accountType != core.AccountSavings {
+					continue
+				}
+				instID, ok, err := holdings.FindOrCreate(tx, sh.Ident)
+				if err != nil {
+					return err
+				}
+				if !ok || sh.Quantity <= 0 {
+					continue
+				}
+				added, err := holdings.InsertTrade(tx, holdings.Trade{AccountID: accountID, InstrumentID: instID, Date: r.date,
+					Side: r.kind, Quantity: sh.Quantity, AmountMinor: r.amount, Price: sh.Price, ImportBatchID: batchID})
+				if err != nil {
+					return err
+				}
+				if added {
+					traded++
+					span(r.date)
+				}
 				continue
 			}
 			t := &core.Transaction{
@@ -1090,6 +1154,15 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			if r.categoryID == nil {
 				t.CategorySource = core.CategorySourceNone
 			}
+			if r.kind == importer.KindDividend && accountType == core.AccountSavings {
+				instID, ok, err := holdings.FindOrCreate(tx, sh.Ident)
+				if err != nil {
+					return err
+				}
+				if ok {
+					t.InstrumentID = &instID
+				}
+			}
 			if err := s.Txs.Create(tx, t); err != nil {
 				return err
 			}
@@ -1099,14 +1172,9 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 				_ = tx.QueryRow(`SELECT name FROM categories WHERE id = ?`, *r.categoryID).Scan(&name)
 				perCategory[name]++
 			}
-			if firstDate == "" || r.date < firstDate {
-				firstDate = r.date
-			}
-			if r.date > lastDate {
-				lastDate = r.date
-			}
+			span(r.date)
 		}
-		if imported == 0 {
+		if imported == 0 && traded == 0 {
 			return &ValidationError{Message: "Nothing to import — all rows are duplicates"}
 		}
 		diff := []audit.DiffLine{}
@@ -1120,10 +1188,10 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 		_, err = s.Audit.Write(tx, audit.Input{
 			Actor: core.ActorUser, Action: "import.confirmed",
 			EntityType: "import_batch", EntityID: batchID,
-			Title:  fmt.Sprintf("Imported %d transactions", imported),
+			Title:  importTitle(imported, traded),
 			Sub:    fmt.Sprintf("%s · %s → %s", batch.Filename, firstDate, lastDate),
 			Diff:   diff,
-			After:  map[string]any{"batch_id": batchID, "imported": imported},
+			After:  map[string]any{"batch_id": batchID, "imported": imported, "trades": traded},
 			Revert: map[string]any{"batch_id": batchID},
 		})
 		return err
@@ -1137,6 +1205,17 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 		s.AfterCommit(batchID)
 	}
 	return s.Get(batchID)
+}
+
+// importTitle is how the history names a confirmed import.
+func importTitle(imported, traded int) string {
+	switch {
+	case traded == 0:
+		return fmt.Sprintf("Imported %d transactions", imported)
+	case imported == 0:
+		return fmt.Sprintf("Imported %d trades", traded)
+	}
+	return fmt.Sprintf("Imported %d transactions and %d trades", imported, traded)
 }
 
 func (s *Service) rememberSchema(batchID string, batch *core.ImportBatch, accountID, name string) error {
@@ -1467,8 +1546,24 @@ func (s *Service) MoveToAccount(batchID, accountID string) (*Batch, error) {
 			txs = append(txs, m)
 		}
 		rows.Close()
-		if len(txs) == 0 {
+		var trades int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM holding_events WHERE import_batch_id = ? AND account_id = ? AND deleted_at IS NULL`,
+			batchID, from).Scan(&trades); err != nil {
+			return err
+		}
+		if len(txs) == 0 && trades == 0 {
 			return &ValidationError{Message: "None of this import's transactions are still in " + fromName}
+		}
+		if trades > 0 {
+			var typ string
+			_ = tx.QueryRow(`SELECT type FROM accounts WHERE id = ?`, accountID).Scan(&typ)
+			if typ != core.AccountSavings {
+				return &ValidationError{Message: "This import has trades in it, so it can only go to a savings account"}
+			}
+			if _, err := tx.Exec(`UPDATE holding_events SET account_id = ?, updated_at = ? WHERE import_batch_id = ? AND account_id = ? AND deleted_at IS NULL`,
+				accountID, util.NowStr(), batchID, from); err != nil {
+				return err
+			}
 		}
 		linked := 0
 		for _, m := range txs {

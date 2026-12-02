@@ -33,7 +33,7 @@ func TestActivityExportKinds(t *testing.T) {
 	if got := strings.Join(d.Values["Type"], ","); got != "BUY,DIVIDEND,FEE,INTEREST_FROM_CASH,TOP_UP,WITHDRAWAL" {
 		t.Errorf("type values = %s", got)
 	}
-	if d.Kinds["DIVIDEND"] != importer.KindDividend || d.Kinds["BUY"] != importer.KindSkip || d.Kinds["TOP_UP"] != importer.KindDeposit {
+	if d.Kinds["DIVIDEND"] != importer.KindDividend || d.Kinds["BUY"] != importer.KindTrade || d.Kinds["TOP_UP"] != importer.KindDeposit {
 		t.Errorf("proposed kinds = %v", d.Kinds)
 	}
 
@@ -41,7 +41,7 @@ func TestActivityExportKinds(t *testing.T) {
 	if b, err = s.ApplySchemaPublic(b.ID, m, data); err != nil {
 		t.Fatal(err)
 	}
-	if b.Status != "awaiting_review" || b.Rows != 5 {
+	if b.Status != "awaiting_review" || b.Rows != 6 {
 		t.Fatalf("after mapping: %s, %d rows, %v", b.Status, b.Rows, b.ParseError)
 	}
 	rows, _, _, _, err := s.Review(b.ID)
@@ -50,7 +50,17 @@ func TestActivityExportKinds(t *testing.T) {
 	}
 	byDesc := map[string]*StagedRow{}
 	for _, r := range rows {
-		byDesc[r.Description] = r
+		if r.Kind != importer.KindBuy {
+			byDesc[r.Description] = r
+		}
+	}
+	// The buy isn't categorised: it isn't a transaction.
+	groups, err := s.loadGroups(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 5 {
+		t.Errorf("%d groups to categorise, want the 5 that aren't trades", len(groups))
 	}
 	for desc, want := range map[string]struct {
 		kind, cat string
@@ -99,6 +109,26 @@ func TestActivityExportKinds(t *testing.T) {
 			t.Errorf("%s = %s, want %s", desc, got[desc], w)
 		}
 	}
+	if len(got) != 5 {
+		t.Errorf("transactions = %v; the buy isn't one", got)
+	}
+	// The buy is a trade in the holdings, and the dividend is from the
+	// same investment (matched by ISIN).
+	var instID, divInst, typ string
+	var qty, amount int64
+	if err := s.DB.QueryRow(`SELECT instrument_id, type, quantity, amount_minor FROM holding_events WHERE account_id = 'isa'`).
+		Scan(&instID, &typ, &qty, &amount); err != nil {
+		t.Fatal(err)
+	}
+	if typ != "buy" || qty != 100*importer.QuantityScale || amount != 99000 {
+		t.Errorf("trade = %s %d %d", typ, qty, amount)
+	}
+	_ = s.DB.QueryRow(`SELECT COALESCE(instrument_id, '') FROM transactions WHERE kind = 'dividend'`).Scan(&divInst)
+	var name, isin, ticker string
+	_ = s.DB.QueryRow(`SELECT name, isin, ticker FROM instruments WHERE id = ?`, instID).Scan(&name, &isin, &ticker)
+	if divInst != instID || name != "Example Trust" || isin != "GB0000000001" || ticker != "EXT" {
+		t.Errorf("dividend's investment %q, trade's %q (%s %s %s)", divInst, instID, name, isin, ticker)
+	}
 
 	// The next export, with a type the first didn't have, uses the saved
 	// format and its kinds without stopping at the mapping.
@@ -108,7 +138,8 @@ func TestActivityExportKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Status != "awaiting_review" || b.Rows != 4 {
+	// The sell has no quantity, so it's left out.
+	if b.Status != "awaiting_review" || b.Rows != 5 {
 		t.Fatalf("next export: %s, %d rows, %v", b.Status, b.Rows, deref(b.ParseError))
 	}
 }
