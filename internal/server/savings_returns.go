@@ -1,6 +1,8 @@
 package server
 
 import (
+	"strings"
+
 	"github.com/ejagombar/Glowworm/internal/core"
 	"github.com/ejagombar/Glowworm/internal/core/ledger"
 	"github.com/ejagombar/Glowworm/internal/money"
@@ -47,8 +49,8 @@ func valuationDiffs(acc *ledger.Account, vals []*core.Valuation, typ, currency s
 		since := shortDate(c.Since)
 		switch {
 		case typ == core.AccountSavings:
-			out[v.ID] = &valDiff{Text: money.FormatSigned(c.Diff, currency), Class: signClass(c.Diff),
-				Title: "Returns and other money since " + since}
+			out[v.ID] = &valDiff{Text: money.FormatSigned(c.Returns(), currency), Class: signClass(c.Returns()),
+				Title: returnsTitle(c, currency, since)}
 		case c.Diff == 0:
 			out[v.ID] = &valDiff{Text: "Matches", Class: "ok", Title: "Matches its transactions"}
 		default:
@@ -59,15 +61,60 @@ func valuationDiffs(acc *ledger.Account, vals []*core.Valuation, typ, currency s
 	return out
 }
 
-// savingsReturns is what a savings account's balances say it has made
-// beyond the money moved in and out: at its latest update, and in all.
+// returnsTitle says what a savings balance's returns are made of.
+func returnsTitle(c ledger.Check, currency, since string) string {
+	title := "Returns since " + since
+	if c.Flows.Dividends == 0 && c.Flows.Interest == 0 && c.Flows.Fees == 0 {
+		return title
+	}
+	parts := []string{}
+	add := func(label string, v int64) {
+		if v != 0 {
+			parts = append(parts, label+" "+money.FormatSigned(v, currency))
+		}
+	}
+	add("dividends", c.Flows.Dividends)
+	add("interest", c.Flows.Interest)
+	add("fees", -c.Flows.Fees)
+	add("growth", c.Diff)
+	return title + ": " + strings.Join(parts, ", ")
+}
+
+// savingsReturns is what a savings account has made beyond the money
+// moved in and out, as the Savings card's table shows it: at its latest
+// update and in all (columns), split into dividends, interest, fees and
+// growth when its transactions say any of those (rows). Pending is what
+// its transactions have earned since the latest update, which counts
+// towards the next.
 type savingsReturns struct {
-	Latest      string `json:"latest"` // "+£12.00"
-	LatestSince string `json:"latest_since"`
-	LatestClass string `json:"latest_class"`
-	Total       string `json:"total,omitempty"` // "" with only one update to go on
-	TotalSince  string `json:"total_since,omitempty"`
-	TotalClass  string `json:"total_class,omitempty"`
+	Heads        []returnsHead `json:"heads,omitempty"`
+	Rows         []returnsRow  `json:"rows,omitempty"`
+	PendingSince string        `json:"pending_since,omitempty"`
+	Pending      []returnsCell `json:"pending,omitempty"`
+}
+
+type returnsHead struct {
+	Label string `json:"label"`
+	Since string `json:"since"`
+}
+
+type returnsRow struct {
+	Label string        `json:"label"`
+	Title string        `json:"title,omitempty"`
+	Total bool          `json:"total,omitempty"`
+	Cells []returnsCell `json:"cells"`
+}
+
+type returnsCell struct {
+	Label string `json:"label,omitempty"` // in Pending only
+	Text  string `json:"text"`
+	Class string `json:"class"`
+}
+
+// returnsSpan is the checks a column adds up.
+type returnsSpan struct {
+	flows  ledger.Flows
+	growth int64
 }
 
 func returnsOf(acc *ledger.Account, currency string) *savingsReturns {
@@ -80,24 +127,86 @@ func returnsOf(acc *ledger.Account, currency string) *savingsReturns {
 			checks = append(checks, c)
 		}
 	}
-	if len(checks) == 0 {
+	r := &savingsReturns{}
+	since := acc.Start()
+	if n := len(checks); n > 0 {
+		last := checks[n-1]
+		spans := []returnsSpan{{last.Flows, last.Diff}}
+		r.Heads = []returnsHead{{"Latest", shortDate(last.Since)}}
+		if n > 1 {
+			var all returnsSpan
+			for _, c := range checks {
+				all.flows.Add(c.Flows)
+				all.growth += c.Diff
+			}
+			spans = append(spans, all)
+			r.Heads = append(r.Heads, returnsHead{"In all", shortDate(checks[0].Since)})
+		}
+		r.Rows = returnsRows(spans, currency)
+		since = last.Date
+	}
+	if f := acc.FlowsAfter(since); since != "" {
+		for _, p := range []struct {
+			label string
+			v     int64
+		}{{"dividends", f.Dividends}, {"interest", f.Interest}, {"fees", -f.Fees}} {
+			if p.v != 0 {
+				r.Pending = append(r.Pending, returnsCell{Label: p.label, Text: money.FormatSigned(p.v, currency), Class: signClass(p.v)})
+			}
+		}
+		if len(r.Pending) > 0 {
+			r.PendingSince = shortDate(since)
+		}
+	}
+	if len(r.Rows) == 0 && len(r.Pending) == 0 {
 		return nil
 	}
-	last := checks[len(checks)-1]
-	r := &savingsReturns{
-		Latest:      money.FormatSigned(last.Diff, currency),
-		LatestSince: shortDate(last.Since),
-		LatestClass: signClass(last.Diff),
-	}
-	if len(checks) > 1 {
-		var total int64
-		for _, c := range checks {
-			total += c.Diff
-		}
-		r.Total, r.TotalSince = money.FormatSigned(total, currency), shortDate(checks[0].Since)
-		r.TotalClass = signClass(total)
-	}
 	return r
+}
+
+// returnsRows are the table's rows for its columns: dividends, interest,
+// fees and growth when the transactions show any of the first three (each
+// only when some column has it), then the total.
+func returnsRows(spans []returnsSpan, currency string) []returnsRow {
+	row := func(label, title string, v func(returnsSpan) int64) returnsRow {
+		r := returnsRow{Label: label, Title: title}
+		for _, s := range spans {
+			n := v(s)
+			r.Cells = append(r.Cells, returnsCell{Text: money.FormatSigned(n, currency), Class: signClass(n)})
+		}
+		return r
+	}
+	some := func(v func(returnsSpan) int64) bool {
+		for _, s := range spans {
+			if v(s) != 0 {
+				return true
+			}
+		}
+		return false
+	}
+	parts := []struct {
+		label, title string
+		v            func(returnsSpan) int64
+	}{
+		{"Dividends", "Dividends paid into the account", func(s returnsSpan) int64 { return s.flows.Dividends }},
+		{"Interest", "Interest paid into the account", func(s returnsSpan) int64 { return s.flows.Interest }},
+		{"Fees", "Fees taken from the account", func(s returnsSpan) int64 { return -s.flows.Fees }},
+	}
+	var rows []returnsRow
+	for _, p := range parts {
+		if some(p.v) {
+			rows = append(rows, row(p.label, p.title, p.v))
+		}
+	}
+	total := func(s returnsSpan) int64 { return s.flows.Earned() + s.growth }
+	if len(rows) == 0 {
+		return []returnsRow{row("Returns", "Growth in value beyond the money paid in and taken out", total)}
+	}
+	rows = append(rows, row("Growth", "The change in value that dividends, interest, fees and money paid in or taken out don't explain",
+		func(s returnsSpan) int64 { return s.growth }))
+	t := row("Returns", "Dividends, interest and growth, less fees", total)
+	t.Total = true
+	return append(rows, t)
 }
 
 func signClass(v int64) string {

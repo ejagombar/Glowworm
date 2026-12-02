@@ -15,10 +15,7 @@
       <div class="savings-meta">
         <span class="savings-age{{if .Due}} due{{end}}">{{if .Due}}<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{{end}}{{.StatusText}}</span>
       </div>
-      <dl class="savings-returns" data-savings-returns{{if not .Returns}} hidden{{end}}>{{with .Returns}}
-        <div><dt>Returns at last update</dt><dd><span class="{{.LatestClass}}">{{.Latest}}</span> <span class="muted">since {{.LatestSince}}</span></dd></div>
-        {{if .Total}}<div><dt>Returns in all</dt><dd><span class="{{.TotalClass}}">{{.Total}}</span> <span class="muted">since {{.TotalSince}}</span></dd></div>{{end}}
-      {{end}}</dl>
+      <div class="savings-returns" data-savings-returns{{if not .Returns}} hidden{{end}}>{{with .Returns}}{{template "savings-returns" .}}{{end}}</div>
       {{template "balance-panel" dict "A" .Card "Currency" $.Currency "Symbol" (symbol $.Currency) "Vals" .Vals "Diffs" .Diffs "Loaded" true}}
     </article>
     {{end}}

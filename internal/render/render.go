@@ -187,6 +187,21 @@ func (r *Renderer) RenderFragment(w http.ResponseWriter, name string, data any) 
 	return fmt.Errorf("render: unknown fragment %q", name)
 }
 
+// FragmentHTML renders a fragment to HTML, for an API reply that carries
+// a fresh copy of part of a page.
+func (r *Renderer) FragmentHTML(name string, data any) (template.HTML, error) {
+	for _, t := range r.tmpl {
+		if tt := t.Lookup(name); tt != nil {
+			var buf bytes.Buffer
+			if err := tt.Execute(&buf, data); err != nil {
+				return "", err
+			}
+			return template.HTML(buf.String()), nil // #nosec G203 -- rendered by html/template
+		}
+	}
+	return "", fmt.Errorf("render: unknown fragment %q", name)
+}
+
 func fmtDate(iso, layout string) string {
 	t, err := time.Parse("2006-01-02", iso)
 	if err != nil {

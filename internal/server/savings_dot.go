@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"html/template"
 	"net/http"
 )
 
@@ -31,9 +32,9 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	type status struct {
-		Due     bool            `json:"due"`
-		Text    string          `json:"text"`
-		Returns *savingsReturns `json:"returns"`
+		Due         bool          `json:"due"`
+		Text        string        `json:"text"`
+		ReturnsHTML template.HTML `json:"returns_html"`
 	}
 	accounts := map[string]status{}
 	due := 0
@@ -41,7 +42,13 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 		if st.Account.Type != "savings" {
 			continue
 		}
-		accounts[st.Account.ID] = status{Due: st.Due, Text: balanceAge(st), Returns: returnsOf(st.Account, a.Settings.Get().Currency)}
+		s := status{Due: st.Due, Text: balanceAge(st)}
+		if ret := returnsOf(st.Account, a.Settings.Get().Currency); ret != nil {
+			if s.ReturnsHTML, err = a.Render.FragmentHTML("savings-returns", ret); err != nil {
+				return err
+			}
+		}
+		accounts[st.Account.ID] = s
 		if st.Due {
 			due++
 		}

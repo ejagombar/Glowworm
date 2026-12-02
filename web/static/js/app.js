@@ -3370,11 +3370,9 @@ function refreshSavingsStatus() {
       age.innerHTML = (a.due ? '<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>' : "") + esc(a.text);
       const ret = card.querySelector("[data-savings-returns]");
       if (ret) {
-        const r = a.returns;
-        ret.hidden = !r;
-        const dd = (v, cls, since) => `<dd><span class="${esc(cls)}">${esc(v)}</span> <span class="muted">since ${esc(since)}</span></dd>`;
-        ret.innerHTML = !r ? "" : `<div><dt>Returns at last update</dt>${dd(r.latest, r.latest_class, r.latest_since)}</div>`
-          + (r.total ? `<div><dt>Returns in all</dt>${dd(r.total, r.total_class, r.total_since)}</div>` : "");
+        // Rendered by the server (frag_savings_returns.html), as on the page.
+        ret.hidden = !a.returns_html;
+        ret.innerHTML = a.returns_html || "";
       }
     });
     const n = st.due || 0;
@@ -4425,10 +4423,21 @@ document.addEventListener("DOMContentLoaded", () => {
     ["direction", "Amount plus a debit/credit column"],
   ];
 
+  // What a type column's values can mean (importer/kinds.go). The direction
+  // of those that only go one way comes from the kind, not the amount.
+  const KIND_OPTIONS = [
+    ["", "Spending or income"], ["deposit", "Paid in"], ["withdrawal", "Taken out"],
+    ["dividend", "Dividend"], ["interest", "Interest"], ["fee", "Fee"], ["skip", "Leave out"],
+  ];
+  const kindSign = (kind, minor) => (kind === "deposit" || kind === "dividend" ? Math.abs(minor)
+    : kind === "withdrawal" || kind === "fee" ? -Math.abs(minor) : minor);
+
   function selectionsFrom(det) {
     const by = (role) => (det.columns || []).find((c) => c.role === role)?.source || "";
     const amount = det.amount || {};
+    const hasKinds = det.kinds && Object.keys(det.kinds).length > 0;
     const sel = {
+      type: hasKinds ? by("type_hint") : "", kinds: Object.assign({}, det.kinds || {}),
       date: by("date"), description: by("description"), memo: by("memo"), payee: by("destination"),
       amount: by("amount"), amountIn: by("amount_in"), amountOut: by("amount_out"),
       direction: amount.direction_column || "", outValues: amount.out_values || [],
@@ -4506,6 +4515,8 @@ document.addEventListener("DOMContentLoaded", () => {
           <div class="map-sub"><label class="map-sub-label" for="mapOrigCurrency">Currency</label>${columnSelectHTML("mapOrigCurrency", headers, sel.origCurrency)}</div>
         </details>`)}
       ${row("payee", "Payee", "", columnSelectHTML("mapPayee", headers, sel.payee))}
+      ${row("type", "Type", "For savings and investments: dividends, interest, top-ups", `${columnSelectHTML("mapType", headers, sel.type)}
+        <div class="map-kinds" id="mapKinds"></div>`)}
     </div>`;
   }
 
@@ -4516,7 +4527,13 @@ document.addEventListener("DOMContentLoaded", () => {
       amountMode: document.querySelector('input[name="mapAmountMode"]:checked')?.value || "signed",
       amount: v("mapAmount"), amountIn: v("mapAmountIn"), amountOut: v("mapAmountOut"), direction: v("mapDirection"),
       currency: v("mapCurrency"), origAmount: v("mapOrigAmount"), origCurrency: v("mapOrigCurrency"),
+      type: v("mapType"),
     });
+    const kindSel = document.querySelectorAll("#mapKinds select[data-kind-value]");
+    if (kindSel.length) {
+      out.kinds = {};
+      kindSel.forEach((el) => { out.kinds[el.dataset.kindValue] = el.value; });
+    }
     const checks = document.querySelectorAll("#mapOutValues input[type=checkbox]");
     if (checks.length) out.outValues = [...checks].filter((c) => c.checked).map((c) => c.value);
     document.querySelectorAll("#mapFx input[data-fx]").forEach((inp) => {
@@ -4547,13 +4564,16 @@ document.addEventListener("DOMContentLoaded", () => {
     add(sel.currency, "currency");
     add(sel.origAmount, "original_amount");
     add(sel.origCurrency, "original_currency");
+    // A type column only means something once one of its values does.
+    const kinds = sel.type && Object.values(sel.kinds).some(Boolean) ? sel.kinds : undefined;
+    if (kinds) add(sel.type, "type_hint");
     const amount = {};
     if (sel.amountMode === "inverted") amount.sign = "inverted";
     if (sel.amountMode === "direction") { amount.direction_column = sel.direction; amount.out_values = sel.outValues; }
     return {
       kind: d.kind || "csv", has_header: d.has_header !== false, delimiter: d.delimiter || ",",
       columns: cols, date_format: dateFormat, amount,
-      fx_rates: Object.keys(sel.fxRates).length ? sel.fxRates : undefined,
+      fx_rates: Object.keys(sel.fxRates).length ? sel.fxRates : undefined, kinds,
       sheet: document.getElementById("mapSheet") ? document.getElementById("mapSheet").value : undefined,
       confidence: d.confidence || 0.5,
     };
@@ -4599,6 +4619,23 @@ document.addEventListener("DOMContentLoaded", () => {
         fx.dataset.key = key;
         fx.innerHTML = foreign.length ? `${foreign.map((c) => `<label class="map-fx-row">1 ${esc(c)} = <input class="field" type="number" step="any" min="0" data-fx="${esc(c)}" value="${sel.fxRates[c] || ""}" placeholder="ECB daily rate" /> ${esc(target)}</label>`).join("")}` : "";
       }
+      // Type: what each of the column's values means.
+      const kindsBox = document.getElementById("mapKinds");
+      if (kindsBox.dataset.col !== cur.type) {
+        kindsBox.dataset.col = cur.type;
+        const vals = cur.type ? ((d.values || {})[cur.type] || distinctValues(sampleHeader, sampleBody, cur.type)) : [];
+        const guesses = d.kind_guesses || {};
+        kindsBox.innerHTML = !cur.type ? "" : !vals.length ? '<span class="muted">No values in this column.</span>'
+          : `<ul class="map-kind-list">${vals.map((x) => {
+            const k = x in sel.kinds ? sel.kinds[x] : (guesses[x] || "");
+            return `<li><span class="map-kind-value" title="${esc(x)}">${esc(x)}</span>
+              <select class="field select" data-kind-value="${esc(x)}" aria-label="What ${esc(x)} means">
+                ${KIND_OPTIONS.map(([v, label]) => `<option value="${v}"${v === k ? " selected" : ""}>${label}</option>`).join("")}
+              </select></li>`;
+          }).join("")}</ul>
+            <p class="muted map-kind-hint">Paid in and taken out are transfers from and to your other accounts. Leave out buying, selling and other moves inside the account: they don't change what it's worth.</p>`;
+      }
+      const kindOf = (r) => (cur.type ? (cur.kinds[String(col(r, cur.type) || "").trim()] ?? (d.kind_guesses || {})[String(col(r, cur.type) || "").trim()] ?? "") : "");
       // Preview: how the first rows will be read.
       const prevEl = document.getElementById("mapAmountPreview");
       const lines = sampleBody.slice(0, 3).map((r) => {
@@ -4615,12 +4652,16 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         }
         if (minor === null) return "";
+        const kind = kindOf(r);
+        minor = kindSign(kind, minor);
         const rowCur = (cur.currency && String(col(r, cur.currency) || "").trim().toUpperCase()) || target;
         // The file's own text, then how it's read: same as the date check.
         const raw = cur.amountMode === "split"
           ? (String(col(r, cur.amountIn) || "").trim() || String(col(r, cur.amountOut) || "").trim())
           : [col(r, cur.amount), cur.amountMode === "direction" ? col(r, cur.direction) : ""].map((x) => String(x || "").trim()).filter(Boolean).join(" ");
-        return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="tx-amount ${minor < 0 ? "neg" : "pos"}">${minor < 0 ? "Money out" : "Money in"} · ${esc(fmtMoneyMinor(minor, rowCur))}</span></li>`;
+        const label = KIND_OPTIONS.find(([v]) => v === kind && v !== "")?.[1];
+        if (kind === "skip") return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="muted">Left out</span></li>`;
+        return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="tx-amount ${minor < 0 ? "neg" : "pos"}">${label || (minor < 0 ? "Money out" : "Money in")} · ${esc(fmtMoneyMinor(minor, rowCur))}</span></li>`;
       }).filter(Boolean);
       prevEl.innerHTML = lines.length ? `<ul>${lines.join("")}</ul>` : "";
     };
@@ -4797,7 +4838,10 @@ document.addEventListener("DOMContentLoaded", () => {
     type === "income" || c.type === "internal" || c.type === "spend");
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+  // Rows whose statement type decided their category say what they are.
+  const REVIEW_KINDS = { deposit: "Paid in", withdrawal: "Taken out", dividend: "Dividend", interest: "Interest", fee: "Fee" };
   function sourceBadge(g) {
+    if (g.source === "user" && g.kindLabel) return `<span class="badge badge-soft" title="From the statement's type">${esc(g.kindLabel)}</span>`;
     if (g.source === "user") return '<span class="badge badge-income">You</span>';
     if (g.source === "ai") return `<span class="badge badge-transfer">AI</span>`;
     if (g.source === "local") return '<span class="badge badge-soft">Classifier</span>';
@@ -4830,6 +4874,7 @@ document.addEventListener("DOMContentLoaded", () => {
         g.confidence = row.category_confidence || 0;
         g.suggestion = row.suggested_category_id
           ? { id: row.suggested_category_id, name: row.suggested_category_name, conf: row.suggested_confidence || 0 } : null;
+        g.kindLabel = REVIEW_KINDS[row.kind] || "";
       }
     });
     R.groups.sort((a, b) => (b.rows.length - a.rows.length) || (a.firstLine - b.firstLine));

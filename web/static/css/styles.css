@@ -315,7 +315,7 @@ body.privacy .settings-account-balance:not(.no-blur):not(:empty),
 body.privacy .settings-account-opening:not(.no-blur):not(:empty),
 body.privacy .valuation-value:not(.no-blur):not(:empty),
 body.privacy .valuation-diff:not(.no-blur):not(:empty),
-body.privacy .savings-returns dd span:first-child:not(.no-blur):not(:empty),
+body.privacy .savings-returns .num:not(.no-blur):not(:empty),
 body.privacy .balance-panel-now:not(.no-blur):not(:empty),
 body.privacy .valuation-compare:not(.no-blur):not(:empty),
 body.privacy .table-widget td.num:not(.no-blur):not(:empty),
@@ -336,7 +336,7 @@ body.privacy .settings-account-balance:not(.no-blur):not(:empty) *,
 body.privacy .settings-account-opening:not(.no-blur):not(:empty) *,
 body.privacy .valuation-value:not(.no-blur):not(:empty) *,
 body.privacy .valuation-diff:not(.no-blur):not(:empty) *,
-body.privacy .savings-returns dd span:first-child:not(.no-blur):not(:empty) *,
+body.privacy .savings-returns .num:not(.no-blur):not(:empty) *,
 body.privacy .balance-panel-now:not(.no-blur):not(:empty) *,
 body.privacy .valuation-compare:not(.no-blur):not(:empty) *,
 body.privacy .table-widget td.num:not(.no-blur):not(:empty) *,
@@ -355,7 +355,7 @@ body.privacy .settings-account-balance:not(.no-blur):not(:empty)::after,
 body.privacy .settings-account-opening:not(.no-blur):not(:empty)::after,
 body.privacy .valuation-value:not(.no-blur):not(:empty)::after,
 body.privacy .valuation-diff:not(.no-blur):not(:empty)::after,
-body.privacy .savings-returns dd span:first-child:not(.no-blur):not(:empty)::after,
+body.privacy .savings-returns .num:not(.no-blur):not(:empty)::after,
 body.privacy .balance-panel-now:not(.no-blur):not(:empty)::after,
 body.privacy .valuation-compare:not(.no-blur):not(:empty)::after,
 body.privacy .table-widget td.num:not(.no-blur):not(:empty)::after,
@@ -2084,6 +2084,10 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .map-amount-preview ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content max-content max-content; align-items: center; gap: 6px 8px; font-size: 13px; }
 .map-amount-preview li { display: contents; }
 .map-amount-preview .date-raw { justify-self: end; }
+.map-kind-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 220px); align-items: center; gap: 6px 10px; max-width: 360px; }
+.map-kind-list li { display: contents; }
+.map-kind-value { font-size: 12.5px; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-kind-hint { font-size: 12px; margin: 6px 0 0; max-width: 360px; }
 .map-fx-row { display: flex; align-items: center; gap: 8px; font-size: 13px; font-family: var(--mono); margin-bottom: 6px; }
 .map-fx-row .field { width: 130px; }
 .map-orig summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); }
@@ -2481,11 +2485,16 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 }
 
 /* Savings: what the balances say an account has made beyond transfers. */
-.savings-returns { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 2px 0 12px; }
-.savings-returns div { display: flex; flex-direction: column; gap: 1px; }
-.savings-returns dt { font-size: 11px; color: var(--muted); }
-.savings-returns dd { margin: 0; font-size: 13px; }
-.savings-returns dd span:first-child { font-family: var(--mono); }
-.savings-returns dd .muted { font-size: 12px; }
+.savings-returns { margin: 2px 0 12px; font-size: 13px; }
+.savings-returns-table { border-collapse: collapse; }
+.savings-returns-table th, .savings-returns-table td { padding: 2px 0; text-align: right; font-weight: 400; }
+.savings-returns-table th + th, .savings-returns-table td + td, .savings-returns-table th + td { padding-left: 22px; }
+.savings-returns-table thead th { font-size: 11px; color: var(--muted); line-height: 1.25; vertical-align: bottom; }
+.savings-returns-table thead th .muted { display: block; }
+.savings-returns-table tbody th { text-align: left; color: var(--muted); font-size: 12px; }
+.savings-returns-table tr.total th, .savings-returns-table tr.total td { border-top: 1px solid var(--line); padding-top: 4px; font-weight: 600; }
+.savings-returns-table tr.total th { color: var(--text); }
+.savings-returns .num { font-family: var(--mono); white-space: nowrap; }
+.savings-returns-pending { margin: 6px 0 0; font-size: 12px; }
 .savings-returns .pos { color: var(--primary); }
 .savings-returns .neg { color: var(--danger); }
