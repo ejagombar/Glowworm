@@ -1,6 +1,7 @@
 package auditexec_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/ejagombar/Glowworm/internal/clock"
@@ -74,5 +75,87 @@ func TestUndoHoldingAndPrice(t *testing.T) {
 
 	if _, err := svc.RecordHolding("a1", holdings.HoldingInput{Ident: holdings.Ident{Name: "X"}, Quantity: "lots"}); err == nil {
 		t.Error("a quantity of lots was taken")
+	}
+}
+
+// An imported buy can be edited (into a sell, with new units and amount)
+// and deleted; both are undone and redone.
+func TestEditAndDeleteTrade(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ts := "2026-01-01T00:00:00Z"
+	for _, q := range []string{
+		`INSERT INTO accounts (id, name, type, color, currency, created_at, updated_at) VALUES ('a1','ISA','savings','#000','GBP','` + ts + `','` + ts + `')`,
+		`INSERT INTO instruments (id, name, created_at, updated_at) VALUES ('i1','Fund','` + ts + `','` + ts + `')`,
+		`INSERT INTO holding_events (id, account_id, instrument_id, date, type, quantity, amount_minor, price, source, dedupe_hash, created_at, updated_at)
+			VALUES ('e1','a1','i1','2026-06-01','buy',100000000000,99000,'9.9','import','h1','` + ts + `','` + ts + `')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer := &audit.Writer{DB: db}
+	svc := &holdings.Service{DB: db, Audit: writer, Clock: clock.New("Europe/London")}
+	engine := audit.NewEngine(db, writer)
+	x := &auditexec.Executor{DB: db, Txs: &repos.Transactions{DB: db}, Accounts: &repos.Accounts{DB: db}, Categories: &repos.Categories{DB: db}}
+	state := func() string {
+		var date, typ, price, dh string
+		var q, amount int64
+		var deleted *string
+		_ = db.QueryRow(`SELECT date, type, quantity, amount_minor, price, dedupe_hash, deleted_at FROM holding_events WHERE id = 'e1'`).
+			Scan(&date, &typ, &q, &amount, &price, &dh, &deleted)
+		s := fmt.Sprintf("%s %s %d %d %q %s", date, typ, q, amount, price, dh)
+		if deleted != nil {
+			s += " deleted"
+		}
+		return s
+	}
+	orig := state()
+	if err := svc.UpdateEvent("a1", "e1", holdings.EventInput{Date: "2026-06-03", Type: "sell", Quantity: "40", Amount: "£1,000.00"}); err != nil {
+		t.Fatal(err)
+	}
+	edited := state()
+	if edited != `2026-06-03 sell 4000000000 100000 "" h1` {
+		t.Errorf("after edit: %s", edited)
+	}
+	if err := svc.UpdateEvent("a1", "e1", holdings.EventInput{Type: "holding", Quantity: "1"}); err == nil {
+		t.Error("a sell became a holding")
+	}
+	if err := svc.UpdateEvent("a1", "e1", holdings.EventInput{Quantity: "40"}); err == nil {
+		t.Error("a sell lost its amount")
+	}
+	var e int64
+	_ = db.QueryRow(`SELECT id FROM audit_entries WHERE action = 'holding_event.edited'`).Scan(&e)
+	if _, err := engine.Undo(e, x.Apply); err != nil {
+		t.Fatal(err)
+	}
+	if state() != orig {
+		t.Errorf("after undo: %s, want %s", state(), orig)
+	}
+	if _, err := engine.Redo([]int64{e}, x.Apply); err != nil {
+		t.Fatal(err)
+	}
+	if state() != edited {
+		t.Errorf("after redo: %s", state())
+	}
+	if err := svc.DeleteEvent("a1", "e1"); err != nil {
+		t.Fatal(err)
+	}
+	if state() != edited+" deleted" {
+		t.Errorf("after delete: %s", state())
+	}
+	_ = db.QueryRow(`SELECT id FROM audit_entries WHERE action = 'holding_event.deleted'`).Scan(&e)
+	if _, err := engine.Undo(e, x.Apply); err != nil {
+		t.Fatal(err)
+	}
+	if state() != edited {
+		t.Errorf("after undoing the delete: %s", state())
+	}
+	evs, err := svc.Events("a1", "i1")
+	if err != nil || len(evs) != 1 || evs[0].Units != "40" || *evs[0].AmountMinor != 100000 {
+		t.Errorf("events = %+v %v", evs, err)
 	}
 }

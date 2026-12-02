@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/ejagombar/Glowworm/internal/core/holdings"
 	"strconv"
 	"strings"
 
@@ -81,6 +82,24 @@ func (x *Executor) Apply(tx *sql.Tx, ent *audit.AuditRow, reapply bool) error {
 
 	case "holding.recorded":
 		return setLive(tx, "holding_events", "holding", str(revert["holding_event_id"]), reapply)
+
+	case "holding_event.deleted":
+		return setLive(tx, "holding_events", "buy, sell or holding", str(revert["holding_event_id"]), !reapply)
+
+	case "holding_event.edited":
+		id := str(revert["holding_event_id"])
+		from, to := after, before
+		if reapply {
+			from, to = before, after
+		}
+		ok, err := holdings.RestoreEventFields(tx, id, from, to)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return conflict("that entry has been changed or deleted since")
+		}
+		return nil
 
 	case "price.recorded":
 		return setLive(tx, "instrument_prices", "price", str(revert["price_id"]), reapply)
