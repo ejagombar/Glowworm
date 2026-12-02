@@ -145,9 +145,19 @@ currency and SEDOL can be added when something needs them.
   price and side columns are read (auto-detected, and offered for formats
   saved before). Confirming records trades in a savings account and links
   dividends to their investment (ISIN, then ticker, then name).
-- Savings card: each holding's units, latest price, value, gain (average
-  cost) and dividends; forms to record a holding and set a price. Both
-  are undoable from History.
+- Migration 0004: a `return` transaction type for dividends, interest and
+  fees (`kind` says which). Returns have no category, can't be linked as
+  transfers and don't count as income or spending; existing rows of those
+  kinds are converted. It rebuilds `transactions` to widen the type check,
+  so it runs with foreign keys off and checks them before committing.
+- Pages: the Savings tab lists accounts with a one-line summary; each
+  account's page (`/savings/{id}`) has its balance, returns and holdings
+  and a form to record a holding; each investment's page
+  (`/savings/{id}/holdings/{instrument}`) has its figures, a form to set a
+  price, and its buys, sells and recorded holdings.
+- Editing a single buy, sell or recorded holding (a buy can become a sell;
+  an imported trade keeps its dedupe hash) and deleting one. All of
+  recording, pricing, editing and deleting are undoable from History.
 - `holdings` derived table for queries and widgets.
 - Account delete/restore keeps holdings.
 
@@ -159,4 +169,3 @@ currency and SEDOL can be added when something needs them.
   recorded balances (needs the cash side: deposits, withdrawals,
   dividends, interest, fees, buys and sells).
 - `holding_periods` derived table (value over time per holding).
-- Correcting or deleting a single trade or recorded holding.
