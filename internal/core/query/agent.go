@@ -164,7 +164,9 @@ with a query.
 DATABASE (SQLite). Tables you may query:
 - transactions(id, date TEXT 'YYYY-MM-DD', description, merchant, amount_minor INTEGER
   [negative = expense, positive = income, in minor units e.g. pence], type TEXT
-  'expense'|'income'|'transfer', category_id, account_id, currency, deleted_at)
+  'expense'|'income'|'transfer', kind TEXT 'dividend'|'interest'|'fee'|'' (what
+  a savings or investment account's transaction is, from its statement; ''
+  for ordinary ones), category_id, account_id, currency, deleted_at)
   IMPORTANT: merchant is the GROUP the transaction belongs to by one of the
   user's grouping rules (see GROUPING), and is NULL for most transactions —
   the payee is in description. Group and label payees by
@@ -182,7 +184,8 @@ DATABASE (SQLite). Tables you may query:
 - account_periods(grain TEXT 'day'|'week'|'month'|'year', period, start_date,
   end_date, account_id, account, account_type, currency, opening_minor,
   closing_minor, deposits_minor, withdrawals_minor, income_minor, spend_minor,
-  growth_minor): worked out by the app, not stored. One row per account per
+  growth_minor, dividends_minor, interest_minor, fees_minor): worked out by
+  the app, not stored. One row per account per
   period at every grain, from the account's start to today with no gaps
   (period is labelled like TIME SERIES buckets: the day, the Monday of the
   week, YYYY-MM, YYYY). opening/closing are the balance at the period's
@@ -190,12 +193,15 @@ DATABASE (SQLite). Tables you may query:
   THIS over computing balances from transactions and valuations yourself.
   deposits/withdrawals = transfers in/out (money the user moved, both
   positive); income and spend are net of refunds; growth = the change no
-  transaction explains (interest and returns, from recorded balances).
+  transaction explains (market growth, and interest or dividends not
+  imported, from recorded balances). dividends and interest are the part
+  of income of those kinds, fees the part of spend.
   closing = opening + deposits - withdrawals + income - spend + growth.
   Pick one grain (WHERE grain = :grain to follow the chart, or a fixed
   one such as 'month' or 'year'). Balances add up across accounts per
   period (SUM(closing_minor) GROUP BY period); flows add up over periods.
-  Savings: paid in = deposits - withdrawals; returns = income + growth.
+  Savings: returns = dividends + interest - fees + growth; paid in = the rest
+  of the change (deposits - withdrawals + other income - other spend).
   Filter dates with start_date/end_date (e.g. end_date >= :from AND
   start_date <= :to), not period, so the filter is applied early.
 - account_status(account_id, account, account_type, currency, balance_minor,
@@ -427,7 +433,7 @@ EXAMPLE FINAL (total savings, monthly, projected two years on):
 EXAMPLE FINAL (paid in vs returns per year — stacked bars):
   {"action":"final","text":"Paid in and returns on savings for each year.",
    "widgets":[{"type":"bar","title":"Savings: paid in vs returns","stacked":true,
-    "sql":"SELECT period, SUM(deposits_minor - withdrawals_minor) AS paid_in, SUM(income_minor + growth_minor) AS returns FROM account_periods WHERE grain = 'year' AND account_type = 'savings' GROUP BY period ORDER BY period",
+    "sql":"SELECT period, SUM(closing_minor - opening_minor - (dividends_minor + interest_minor - fees_minor + growth_minor)) AS paid_in, SUM(dividends_minor + interest_minor - fees_minor + growth_minor) AS returns FROM account_periods WHERE grain = 'year' AND account_type = 'savings' GROUP BY period ORDER BY period",
     "columns":{"period":{"format":"text"},"paid_in":{"label":"Paid in","format":"money"},"returns":{"label":"Returns","format":"money"}},
     "caption":"Net money paid in, and interest and growth, per year"}]}
 

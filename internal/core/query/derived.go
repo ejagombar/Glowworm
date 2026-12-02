@@ -238,11 +238,12 @@ func (c *derivedCursor) Close() error          { return nil }
 // account_periods: one row per account per period at each grain, from the
 // account's start to today, every period present so balances add up.
 // closing = opening + deposits - withdrawals + income - spend + growth.
+// dividends and interest are part of income, fees part of spend.
 var accountPeriods = &derivedTable{
 	columns: []string{"grain TEXT", "period TEXT", "start_date TEXT", "end_date TEXT", "account_id TEXT",
 		"account TEXT", "account_type TEXT", "currency TEXT", "opening_minor INTEGER", "closing_minor INTEGER",
 		"deposits_minor INTEGER", "withdrawals_minor INTEGER", "income_minor INTEGER", "spend_minor INTEGER",
-		"growth_minor INTEGER"},
+		"growth_minor INTEGER", "dividends_minor INTEGER", "interest_minor INTEGER", "fees_minor INTEGER"},
 	// grain, start_date, end_date, account_id, account, account_type
 	filterable: map[int]bool{0: true, 2: true, 3: true, 4: true, 5: true, 6: true},
 	rows: func(b *ledger.Book, f filters) [][]vtab.Value {
@@ -270,7 +271,8 @@ var accountPeriods = &derivedTable{
 			for _, g := range grains {
 				for _, p := range a.Periods(g, from, to, b.Today) {
 					out = append(out, []vtab.Value{p.Grain, p.Label, p.Start, p.End, a.ID, a.Name, a.Type, a.Currency,
-						p.Opening, p.Closing, p.Flows.Deposits, p.Flows.Withdrawals, p.Flows.Income, p.Flows.Spend, p.Growth})
+						p.Opening, p.Closing, p.Flows.Deposits, p.Flows.Withdrawals, p.Flows.Income, p.Flows.Spend, p.Growth,
+						p.Flows.Dividends, p.Flows.Interest, p.Flows.Fees})
 				}
 			}
 		}

@@ -24,7 +24,7 @@ func DedupeHash(accountID, date string, amountMinor int64, description string) s
 const txCols = `t.id, t.account_id, t.date, t.description, t.merchant, t.amount_minor, t.currency, t.type,
 	t.category_id, t.category_source, t.category_confidence, t.source_text, t.destination_text,
 	t.recurring_key, t.transfer_id, t.import_batch_id, t.created_at, t.updated_at, t.deleted_at,
-	t.original_amount_minor, COALESCE(t.original_currency, '')`
+	t.original_amount_minor, COALESCE(t.original_currency, ''), t.kind`
 
 func scanTx(sc Scanner) (*core.Transaction, error) {
 	var t core.Transaction
@@ -34,7 +34,7 @@ func scanTx(sc Scanner) (*core.Transaction, error) {
 	err := sc.Scan(&t.ID, &t.AccountID, &t.Date, &t.Description, &merchant, &t.AmountMinor, &t.Currency, &t.Type,
 		&catID, &t.CategorySource, &conf, &t.SourceText, &t.DestinationText,
 		&recKey, &transferID, &batchID, &t.CreatedAt, &t.UpdatedAt, &deletedAt,
-		&origAmount, &t.OriginalCurrency)
+		&origAmount, &t.OriginalCurrency, &t.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -316,12 +316,12 @@ func (r *Transactions) Create(tx *sql.Tx, t *core.Transaction) error {
 	_, err := exec(r.DB, tx, `INSERT INTO transactions
 		(id, account_id, date, description, merchant, amount_minor, currency, type, category_id,
 		 category_source, category_confidence, source_text, destination_text, recurring_key, transfer_id,
-		 import_batch_id, dedupe_hash, created_at, updated_at, original_amount_minor, original_currency)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 import_batch_id, dedupe_hash, created_at, updated_at, original_amount_minor, original_currency, kind)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.AccountID, t.Date, t.Description, nullStr(t.Merchant), t.AmountMinor, t.Currency, t.Type,
 		nullStr(t.CategoryID), t.CategorySource, nullFloat(t.CategoryConfidence), t.SourceText, t.DestinationText,
 		nullStr(t.RecurringKey), nullStr(t.TransferID), nullStr(t.ImportBatchID), t.DedupeHash, t.CreatedAt, t.UpdatedAt,
-		t.OriginalAmountMinor, nullIfEmptyStr(t.OriginalCurrency))
+		t.OriginalAmountMinor, nullIfEmptyStr(t.OriginalCurrency), t.Kind)
 	return err
 }
 

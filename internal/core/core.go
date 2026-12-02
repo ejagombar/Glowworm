@@ -16,6 +16,15 @@ const (
 	TypeTransfer = "transfer"
 )
 
+// Transaction kinds (Transaction.Kind). Dividends and interest are income,
+// fees spending; a savings account's returns are made of them and the
+// growth its recorded balances show.
+const (
+	KindDividend = "dividend"
+	KindInterest = "interest"
+	KindFee      = "fee"
+)
+
 const (
 	AccountDebit   = "debit"
 	AccountCredit  = "credit"
@@ -121,12 +130,16 @@ type Transaction struct {
 	ImportBatchID      *string  `json:"import_batch_id"`
 	// OriginalAmountMinor/OriginalCurrency: the amount actually paid when it
 	// wasn't in the account's currency (signed like AmountMinor).
-	OriginalAmountMinor *int64  `json:"original_amount_minor,omitempty"`
-	OriginalCurrency    string  `json:"original_currency,omitempty"`
-	DedupeHash          string  `json:"-"`
-	CreatedAt           string  `json:"created_at"`
-	UpdatedAt           string  `json:"updated_at"`
-	DeletedAt           *string `json:"-"`
+	OriginalAmountMinor *int64 `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string `json:"original_currency,omitempty"`
+	// Kind is what the transaction is beyond its type, read from a
+	// statement's activity type: KindDividend, KindInterest, KindFee or ""
+	// for an ordinary one.
+	Kind       string  `json:"kind,omitempty"`
+	DedupeHash string  `json:"-"`
+	CreatedAt  string  `json:"created_at"`
+	UpdatedAt  string  `json:"updated_at"`
+	DeletedAt  *string `json:"-"`
 
 	Category        *Category `json:"category,omitempty"`
 	Account         *Account  `json:"account,omitempty"`

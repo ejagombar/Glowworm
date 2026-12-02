@@ -59,20 +59,32 @@ type Account struct {
 
 // Flows is what an account's transactions did over a span, each figure as
 // the account sees it: deposits and withdrawals are transfers in and out
-// (both positive); income and spend are net of refunds.
+// (both positive); income and spend are net of refunds. Dividends and
+// Interest are the part of Income of those kinds, Fees the part of Spend.
 type Flows struct {
 	Deposits, Withdrawals, Income, Spend int64
+	Dividends, Interest, Fees            int64
 }
 
 // Net is the flows' effect on the balance.
 func (f Flows) Net() int64 { return f.Deposits - f.Withdrawals + f.Income - f.Spend }
 
-func (f *Flows) add(o Flows) {
+// Add adds o's figures to f's.
+func (f *Flows) Add(o Flows) {
 	f.Deposits += o.Deposits
 	f.Withdrawals += o.Withdrawals
 	f.Income += o.Income
 	f.Spend += o.Spend
+	f.Dividends += o.Dividends
+	f.Interest += o.Interest
+	f.Fees += o.Fees
 }
+
+// Earned is what a savings account made over the span from its
+// transactions: dividends and interest, less fees. With the growth its
+// recorded balances show, it's the account's returns; other income and
+// spending is money moved in and out, like deposits and withdrawals.
+func (f Flows) Earned() int64 { return f.Dividends + f.Interest - f.Fees }
 
 // Day is a day on which something happened to an account: the balance
 // before and after, and why. Growth is what a recorded balance added over
@@ -156,7 +168,10 @@ func (b *Book) loadFlows(ctx context.Context, q Querier) error {
 		COALESCE(SUM(CASE WHEN type = 'transfer' AND amount_minor > 0 THEN amount_minor END), 0),
 		COALESCE(SUM(CASE WHEN type = 'transfer' AND amount_minor < 0 THEN -amount_minor END), 0),
 		COALESCE(SUM(CASE WHEN type = 'income' THEN amount_minor END), 0),
-		COALESCE(SUM(CASE WHEN type NOT IN ('transfer', 'income') THEN -amount_minor END), 0)
+		COALESCE(SUM(CASE WHEN type NOT IN ('transfer', 'income') THEN -amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type = 'income' AND kind = 'dividend' THEN amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type = 'income' AND kind = 'interest' THEN amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type NOT IN ('transfer', 'income') AND kind = 'fee' THEN -amount_minor END), 0)
 		FROM transactions WHERE deleted_at IS NULL GROUP BY account_id, date`)
 	if err != nil {
 		return err
@@ -165,7 +180,8 @@ func (b *Book) loadFlows(ctx context.Context, q Querier) error {
 	for rows.Next() {
 		var id, date string
 		var f Flows
-		if err := rows.Scan(&id, &date, &f.Deposits, &f.Withdrawals, &f.Income, &f.Spend); err != nil {
+		if err := rows.Scan(&id, &date, &f.Deposits, &f.Withdrawals, &f.Income, &f.Spend,
+			&f.Dividends, &f.Interest, &f.Fees); err != nil {
 			return err
 		}
 		a := b.byID[id]
@@ -313,16 +329,22 @@ func (a *Account) Days() []Day {
 // for any other account a divergence to find. Since is the recorded or
 // opening balance it's measured from. A Start is the first value with no
 // opening balance before it: it says what the account began with, so
-// there's nothing to check it against.
+// there's nothing to check it against. Flows are the transactions counted
+// since then, up to and including the day.
 type Check struct {
 	Date        string
 	Value, Diff int64
 	Since       string
 	Start       bool
+	Flows       Flows
 }
 
 // Expected is what the transactions say the account held that day.
 func (c Check) Expected() int64 { return c.Value - c.Diff }
+
+// Returns is what a savings account made since the balance before:
+// dividends and interest less fees, and the growth the balance shows.
+func (c Check) Returns() int64 { return c.Flows.Earned() + c.Diff }
 
 // Checks are the account's recorded balances, oldest first, one a day (the
 // latest recorded that day), each set against its transactions.
@@ -332,7 +354,9 @@ func (a *Account) Checks() []Check {
 	if validDay(a.OpeningDate) {
 		since = a.OpeningDate
 	}
+	var flows Flows
 	for _, d := range a.Days() {
+		flows.Add(d.Flows)
 		v, ok := a.values[d.Date]
 		if !ok {
 			continue
@@ -341,12 +365,25 @@ func (a *Account) Checks() []Check {
 		if len(out) == 0 && (a.OpeningDate == "" || a.OpeningDate > d.Date) {
 			c.Start = true
 		} else {
-			c.Diff, c.Since = d.Growth, since
+			c.Diff, c.Since, c.Flows = d.Growth, since, flows
 		}
 		out = append(out, c)
 		since = d.Date
+		flows = Flows{}
 	}
 	return out
+}
+
+// FlowsAfter are the account's counted transactions after date ("" for
+// all of them).
+func (a *Account) FlowsAfter(date string) Flows {
+	var f Flows
+	for _, d := range a.Days() {
+		if d.Date > date {
+			f.Add(d.Flows)
+		}
+	}
+	return f
 }
 
 // CheckOn is the latest check on or before date.
@@ -411,7 +448,7 @@ func (a *Account) Periods(grain, from, to, today string) []Period {
 		p := Period{Grain: grain, Label: label, Start: pStart, End: pEnd, Opening: bal}
 		for di < len(days) && days[di].Date <= pEnd {
 			d := days[di]
-			p.Flows.add(d.Flows)
+			p.Flows.Add(d.Flows)
 			p.Growth += d.Growth
 			bal = d.Closing
 			di++

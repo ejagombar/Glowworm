@@ -64,6 +64,7 @@ type snapTransaction struct {
 	RecurringKey       *string  `json:"recurring_key,omitempty"`
 	TransferID         *string  `json:"transfer_id,omitempty"`
 	ImportBatchID      *string  `json:"import_batch_id,omitempty"`
+	Kind               string   `json:"kind,omitempty"`
 	DedupeHash         string   `json:"dedupe_hash"`
 	CreatedAt          string   `json:"created_at"`
 	UpdatedAt          string   `json:"updated_at"`
@@ -144,7 +145,7 @@ func buildSnapshot(q querier, id string) (*snapshot, error) {
 
 	rows, err = q.Query(`SELECT id, date, description, merchant, amount_minor, currency, type, category_id,
 		category_source, category_confidence, source_text, destination_text, recurring_key, transfer_id,
-		import_batch_id, dedupe_hash, created_at, updated_at
+		import_batch_id, dedupe_hash, created_at, updated_at, kind
 		FROM transactions WHERE account_id = ? AND deleted_at IS NULL ORDER BY date, created_at`, id)
 	if err != nil {
 		return nil, err
@@ -155,7 +156,7 @@ func buildSnapshot(q querier, id string) (*snapshot, error) {
 		var conf sql.NullFloat64
 		if err := rows.Scan(&t.ID, &t.Date, &t.Description, &merchant, &t.AmountMinor, &t.Currency, &t.Type, &catID,
 			&t.CategorySource, &conf, &t.SourceText, &t.DestinationText, &recKey, &transferID,
-			&batchID, &t.DedupeHash, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			&batchID, &t.DedupeHash, &t.CreatedAt, &t.UpdatedAt, &t.Kind); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -404,11 +405,11 @@ func (s *Service) RestoreArchive(archiveID string) (*RestoredAccount, error) {
 			}
 			if _, err := tx.Exec(`INSERT INTO transactions (id, account_id, date, description, merchant, amount_minor,
 				currency, type, category_id, category_source, category_confidence, source_text, destination_text,
-				recurring_key, transfer_id, import_batch_id, dedupe_hash, created_at, updated_at)
-				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)`,
+				recurring_key, transfer_id, import_batch_id, dedupe_hash, created_at, updated_at, kind)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)`,
 				id, a.ID, t.Date, t.Description, ptrVal(t.Merchant), t.AmountMinor, t.Currency, t.Type,
 				catID, t.CategorySource, conf, t.SourceText, t.DestinationText,
-				ptrVal(t.RecurringKey), ptrVal(t.ImportBatchID), t.DedupeHash, t.CreatedAt, now); err != nil {
+				ptrVal(t.RecurringKey), ptrVal(t.ImportBatchID), t.DedupeHash, t.CreatedAt, now, t.Kind); err != nil {
 				return err
 			}
 		}
