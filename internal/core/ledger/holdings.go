@@ -30,6 +30,9 @@ import (
 // quantityScale is how many of a stored quantity make one unit.
 const quantityScale = 100_000_000
 
+// Units is a stored quantity in whole units, for showing and querying.
+func Units(q int64) float64 { return float64(q) / quantityScale }
+
 // Instrument is an investment.
 type Instrument struct {
 	ID, Name, ISIN, Ticker string

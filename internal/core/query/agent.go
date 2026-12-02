@@ -166,7 +166,8 @@ DATABASE (SQLite). Tables you may query:
   [negative = expense, positive = income, in minor units e.g. pence], type TEXT
   'expense'|'income'|'transfer', kind TEXT 'dividend'|'interest'|'fee'|'' (what
   a savings or investment account's transaction is, from its statement; ''
-  for ordinary ones), category_id, account_id, currency, deleted_at)
+  for ordinary ones), instrument_id (the investment a dividend came from),
+  category_id, account_id, currency, deleted_at)
   IMPORTANT: merchant is the GROUP the transaction belongs to by one of the
   user's grouping rules (see GROUPING), and is NULL for most transactions —
   the payee is in description. Group and label payees by
@@ -211,6 +212,23 @@ DATABASE (SQLite). Tables you may query:
   days ago that was (NULL if never), the
   reminder interval that applies (0 = none) and due = 1 when the balance is
   older than that and needs updating.
+- holdings(account_id, account, currency, instrument_id, instrument, isin,
+  ticker, quantity REAL, cost_minor, value_minor, price, price_date,
+  gain_minor, dividends_minor, since): worked out by the app. The
+  investments each savings account holds today (stocks, ETFs, funds):
+  quantity in units, cost at average cost (NULL if unknown), value at the
+  latest price (NULL with no price), price per unit in the account's
+  currency and its date, gain = value - cost, dividends = dividends it paid
+  into the account, since = its first buy or recorded holding. A holding's
+  value is part of its account's balance, not added to it.
+- instruments(id, name, isin, ticker): the investments.
+- holding_events(id, account_id, instrument_id, date, type TEXT
+  'buy'|'sell'|'holding', quantity INTEGER [units x 100000000], amount_minor
+  [negative for a buy], price, source, deleted_at): buys and sells from
+  imports, and holdings the user recorded ('holding' sets the quantity on
+  that date). Prefer the holdings table.
+- instrument_prices(id, instrument_id, date, price TEXT, currency, deleted_at):
+  prices the user recorded.
 Rules: ignore rows with deleted_at NOT NULL. "Spend" = SUM(-amount_minor) over type='expense'
 (transfers are never spend or income). Leave type='transfer' rows (moves between the
 user's own accounts) out of every figure, list and chart unless the question explicitly

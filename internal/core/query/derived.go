@@ -38,6 +38,7 @@ type derivedTable struct {
 var derivedTables = map[string]*derivedTable{
 	"account_periods": accountPeriods,
 	"account_status":  accountStatus,
+	"holdings":        holdingsTable,
 }
 
 // filters are the constraints SQLite passed down: col -> op -> value. SQLite
@@ -294,6 +295,38 @@ var accountStatus = &derivedTable{
 			}
 			out = append(out, []vtab.Value{a.ID, a.Name, a.Type, a.Currency, s.Balance, last, since,
 				int64(s.ReminderDays), boolInt(s.Due)})
+		}
+		return out
+	},
+}
+
+// holdings: each savings account's holdings today, one row per investment.
+var holdingsTable = &derivedTable{
+	columns: []string{"account_id TEXT", "account TEXT", "currency TEXT", "instrument_id TEXT", "instrument TEXT",
+		"isin TEXT", "ticker TEXT", "quantity REAL", "cost_minor INTEGER", "value_minor INTEGER", "price TEXT",
+		"price_date TEXT", "gain_minor INTEGER", "dividends_minor INTEGER", "since TEXT"},
+	filterable: map[int]bool{0: true},
+	rows: func(b *ledger.Book, f filters) [][]vtab.Value {
+		var out [][]vtab.Value
+		for _, a := range b.Accounts {
+			if id, ok := f.eq(0); ok && id != a.ID {
+				continue
+			}
+			for _, h := range b.Holdings(a, b.Today) {
+				in := h.Instrument
+				var cost, value, gain, price, priceDate vtab.Value
+				if h.CostKnown {
+					cost = h.Cost
+				}
+				if h.Valued {
+					value, price, priceDate = h.Value, h.Price, h.PriceDate
+				}
+				if g, ok := h.Gain(); ok {
+					gain = g
+				}
+				out = append(out, []vtab.Value{a.ID, a.Name, a.Currency, in.ID, in.Name, in.ISIN, in.Ticker,
+					ledger.Units(h.Quantity), cost, value, price, priceDate, gain, h.Dividends, h.Since})
+			}
 		}
 		return out
 	},

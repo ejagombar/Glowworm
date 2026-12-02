@@ -245,3 +245,30 @@ func TestDerivedTablesSeeChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestHoldingsTable(t *testing.T) {
+	svc := seedPeriodsData(t)
+	ts := "2024-01-01T00:00:00Z"
+	for _, q := range []string{
+		`INSERT INTO instruments (id, name, isin, ticker, created_at, updated_at) VALUES ('i1','Fund','GB0000000001','FND','` + ts + `','` + ts + `')`,
+		`INSERT INTO holding_events (id, account_id, instrument_id, date, type, quantity, amount_minor, price, source, created_at, updated_at)
+			VALUES ('h1','sav','i1','2024-02-06','buy',250000000,-10000,'40','import','` + ts + `','` + ts + `')`,
+		`INSERT INTO instrument_prices (id, instrument_id, date, price, currency, source, created_at)
+			VALUES ('p1','i1','2024-03-01','44.5','GBP','manual','` + ts + `')`,
+	} {
+		if _, err := svc.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := svc.runQuery(`SELECT account, instrument, ticker, quantity, cost_minor, value_minor, price, price_date, gain_minor
+		FROM holdings WHERE account_id = 'sav'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rows) != 1 {
+		t.Fatalf("rows = %v", res.Rows)
+	}
+	if got, want := strings.Join(cellsText(res.Rows[0]), " "), "ISA Fund FND 2.5 10000 11125 44.5 2024-03-01 1125"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
