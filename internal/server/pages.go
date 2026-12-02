@@ -688,10 +688,20 @@ type savingsCard struct {
 	StatusText  string
 	Due         bool
 	NeverValued bool
+	// On the Savings page: the latest returns, and how many investments
+	// the account holds and what they're worth.
+	ReturnsLine  *returnsSummary
+	HoldingsLine string
 }
 
-// handleSavings is where savings are kept up to date and set up: each
-// savings account's balance and how old it is.
+// returnsSummary is a savings card's latest returns, e.g. "+£45.00 since
+// 1 Mar 2026".
+type returnsSummary struct {
+	Text, Class, Since string
+}
+
+// handleSavings lists the savings accounts with what matters at a glance;
+// each opens its own page (handleSavingsAccount).
 func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 	base, err := a.base(w, r, "savings", "Savings")
 	if err != nil {
@@ -711,26 +721,10 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		sc := &savingsCard{accountCard: c, Card: c}
-		// Sent with the page so the panel shows them as it opens, rather
-		// than growing once they've been fetched.
-		vals, err := a.Accounts.Valuations(c.ID)
-		if err != nil {
-			return err
-		}
-		sort.SliceStable(vals, func(i, j int) bool {
-			return vals[i].Date+vals[i].CreatedAt > vals[j].Date+vals[j].CreatedAt
-		})
-		sc.Vals = vals
-		acc := book.Account(c.ID)
-		if acc != nil {
-			st := book.Status(acc)
-			sc.Due, sc.NeverValued = st.Due, st.DaysSince < 0
-			sc.StatusText = balanceAge(st)
-		}
-		sc.Diffs = valuationDiffs(acc, vals, c.Type, base.Currency)
-		sc.Returns = returnsOf(acc, base.Currency)
-		if acc != nil {
-			sc.Holdings = holdingsOf(book, acc, base.Currency)
+		if acc := book.Account(c.ID); acc != nil {
+			a.fillStatus(sc, book, acc)
+			sc.ReturnsLine = summariseReturns(returnsOf(acc, base.Currency))
+			sc.HoldingsLine = holdingsOf(book, acc, base.Currency).Line()
 		}
 		saving = append(saving, sc)
 	}
@@ -738,6 +732,81 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 		*viewBase
 		Accounts []*savingsCard
 	}{base, saving})
+}
+
+func (a *App) fillStatus(sc *savingsCard, book *ledger.Book, acc *ledger.Account) {
+	st := book.Status(acc)
+	sc.Due, sc.NeverValued = st.Due, st.DaysSince < 0
+	sc.StatusText = balanceAge(st)
+}
+
+func summariseReturns(r *savingsReturns) *returnsSummary {
+	if r == nil || len(r.Rows) == 0 || len(r.Heads) == 0 {
+		return nil
+	}
+	cells := r.Rows[len(r.Rows)-1].Cells
+	if len(cells) == 0 {
+		return nil
+	}
+	return &returnsSummary{Text: cells[0].Text, Class: cells[0].Class, Since: r.Heads[0].Since}
+}
+
+// savingsAccount is a savings account's card on its own page, or nil (and
+// a 404 sent) when there's no such savings account.
+func (a *App) savingsAccount(w http.ResponseWriter, r *http.Request, base *viewBase) (*savingsCard, *ledger.Book, *ledger.Account, error) {
+	cards, err := a.accountCards(nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	book, err := a.book(r.Context())
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, c := range cards {
+		if c.ID != r.PathValue("id") || c.Type != core.AccountSavings {
+			continue
+		}
+		acc := book.Account(c.ID)
+		if acc == nil {
+			break
+		}
+		sc := &savingsCard{accountCard: c, Card: c}
+		a.fillStatus(sc, book, acc)
+		return sc, book, acc, nil
+	}
+	http.NotFound(w, r)
+	return nil, nil, nil, nil
+}
+
+// handleSavingsAccount is one savings account: its balance and the form to
+// update it, its returns and its holdings.
+func (a *App) handleSavingsAccount(w http.ResponseWriter, r *http.Request) error {
+	base, err := a.base(w, r, "savings", "Savings")
+	if err != nil {
+		return err
+	}
+	sc, book, acc, err := a.savingsAccount(w, r, base)
+	if sc == nil {
+		return err
+	}
+	base.Title = sc.Name
+	// Sent with the page so the panel shows them as it opens, rather
+	// than growing once they've been fetched.
+	vals, err := a.Accounts.Valuations(sc.ID)
+	if err != nil {
+		return err
+	}
+	sort.SliceStable(vals, func(i, j int) bool {
+		return vals[i].Date+vals[i].CreatedAt > vals[j].Date+vals[j].CreatedAt
+	})
+	sc.Vals = vals
+	sc.Diffs = valuationDiffs(acc, vals, sc.Type, base.Currency)
+	sc.Returns = returnsOf(acc, base.Currency)
+	sc.Holdings = holdingsOf(book, acc, base.Currency)
+	return a.Render.Render(w, "savings_account", struct {
+		*viewBase
+		A *savingsCard
+	}{base, sc})
 }
 
 // balanceAge says how old an account's latest recorded balance is.

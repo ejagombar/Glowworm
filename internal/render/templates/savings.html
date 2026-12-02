@@ -6,19 +6,24 @@
   {{if .Accounts}}
   <div class="savings-grid">
     {{range .Accounts}}
-    <article class="panel savings-card{{if .Due}} is-due{{end}}" data-savings-account="{{.ID}}">
+    <a class="panel savings-card savings-link{{if .Due}} is-due{{end}}" href="/savings/{{.ID}}" data-savings-account="{{.ID}}">
       <div class="savings-card-head">
         <span class="account-dot" style="background:{{.Color}}"></span>
         <h3 class="savings-card-name">{{.Name}}</h3>
         {{if .RefLast4}}<span class="muted savings-card-ref">···· {{.RefLast4}}</span>{{end}}
+        <svg class="icon savings-card-go" aria-hidden="true"><use href="#i-chevron-right"/></svg>
       </div>
+      <div class="savings-card-balance num-value">{{money .BalanceMinor $.Currency}}</div>
       <div class="savings-meta">
         <span class="savings-age{{if .Due}} due{{end}}">{{if .Due}}<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{{end}}{{.StatusText}}</span>
       </div>
-      <div class="savings-returns" data-savings-returns{{if not .Returns}} hidden{{end}}>{{with .Returns}}{{template "savings-returns" .}}{{end}}</div>
-      <div class="savings-holdings" data-savings-holdings data-account-id="{{.ID}}">{{with .Holdings}}{{template "savings-holdings" .}}{{end}}</div>
-      {{template "balance-panel" dict "A" .Card "Currency" $.Currency "Symbol" (symbol $.Currency) "Vals" .Vals "Diffs" .Diffs "Loaded" true}}
-    </article>
+      {{if or .ReturnsLine .HoldingsLine}}
+      <div class="savings-card-summary">
+        {{with .ReturnsLine}}<span>Returns <span class="num {{.Class}}">{{.Text}}</span> <span class="muted">since {{.Since}}</span></span>{{end}}
+        {{with .HoldingsLine}}<span class="muted">{{.}}</span>{{end}}
+      </div>
+      {{end}}
+    </a>
     {{end}}
   </div>
   {{else}}

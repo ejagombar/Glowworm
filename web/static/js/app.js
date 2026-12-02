@@ -3377,6 +3377,8 @@ function refreshSavingsStatus() {
         // Rendered by the server (frag_savings_returns.html), as on the page.
         ret.hidden = !a.returns_html;
         ret.innerHTML = a.returns_html || "";
+        const wrap = card.querySelector("[data-savings-returns-wrap]");
+        if (wrap) wrap.hidden = !a.returns_html;
       }
       const hold = card.querySelector("[data-savings-holdings]");
       if (hold && a.holdings_html !== undefined) {
@@ -3420,30 +3422,105 @@ document.addEventListener("submit", (e) => {
   const form = e.target.closest("[data-holding-form]");
   if (!form) return;
   e.preventDefault();
-  const id = form.closest("[data-savings-holdings]").dataset.accountId;
+  const id = form.closest("[data-account-id]").dataset.accountId;
+  const page = form.closest("[data-holding-page]");
   const f = (n) => (form.elements[n] ? form.elements[n].value.trim() : "");
-  let url, body, done;
-  if (form.dataset.holdingForm === "record") {
-    url = `/api/v1/accounts/${id}/holdings`;
-    body = { name: f("name"), isin: f("isin"), ticker: f("ticker"), quantity: f("quantity").replace(/,/g, ""), cost: f("cost").replace(/,/g, ""), date: f("date") };
-    done = "Holding recorded";
-  } else {
-    url = `/api/v1/accounts/${id}/instruments/${encodeURIComponent(f("instrument"))}/prices`;
-    body = { price: f("price").replace(/,/g, ""), date: f("date") };
-    done = "Price set";
+  const num = (n) => f(n).replace(/,/g, "");
+  let url, body, done, method = "POST";
+  switch (form.dataset.holdingForm) {
+    case "record":
+      url = `/api/v1/accounts/${id}/holdings`;
+      body = { name: f("name"), isin: f("isin"), ticker: f("ticker"), quantity: num("quantity"), cost: num("cost"), date: f("date") };
+      done = "Holding recorded";
+      break;
+    case "price":
+      url = `/api/v1/accounts/${id}/instruments/${encodeURIComponent(page.dataset.instrumentId)}/prices`;
+      body = { price: num("price"), date: f("date") };
+      done = "Price set";
+      break;
+    case "event":
+      url = `/api/v1/accounts/${id}/holding-events/${encodeURIComponent(form.closest("[data-event-id]").dataset.eventId)}`;
+      body = { type: f("type"), date: f("date"), quantity: num("quantity"), amount: num("amount"), price: num("price") };
+      done = "Saved";
+      method = "PATCH";
+      break;
+    default:
+      return;
   }
   const btn = form.querySelector('button[type="submit"]');
   btn.disabled = true;
   fetch(url, {
-    method: "POST",
+    method,
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
     body: JSON.stringify(body),
   }).then(async (r) => {
     if (!r.ok) { toast(await apiErrorText(r, "Could not save that")); return; }
+    // An investment's page is drawn by the server: load it again.
+    if (page) { reloadWithToast(done); return; }
     toast(done);
     form.closest("details").open = false;
     refreshSavingsStatus();
   }).catch(() => toast("Could not save that")).finally(() => { btn.disabled = false; });
+});
+
+// An investment's page lists its buys, sells and recorded holdings; each
+// opens a form in place to change or delete it.
+document.addEventListener("click", (e) => {
+  const edit = e.target.closest("[data-event-edit]");
+  const cancel = e.target.closest("[data-event-cancel]");
+  const del = e.target.closest("[data-event-delete]");
+  if (cancel) { cancel.closest("form").remove(); return; }
+  if (del) {
+    const li = del.closest("[data-event-id]");
+    const id = li.closest("[data-account-id]").dataset.accountId;
+    const what = li.querySelector(".holding-event-label").textContent;
+    showConfirm("Delete this entry?", `${what} on ${li.querySelector(".holding-event-sub").textContent.split(" · ")[0]} is removed. You can undo this from History.`, "Delete", () => {
+      fetch(`/api/v1/accounts/${id}/holding-events/${encodeURIComponent(li.dataset.eventId)}`, { method: "DELETE", headers: { "X-CSRF-Token": csrfToken() } })
+        .then(async (r) => {
+          if (!r.ok) { toast(await apiErrorText(r, "Could not delete that")); return; }
+          reloadWithToast("Deleted");
+        }).catch(() => toast("Could not delete that"));
+    }, "danger");
+    return;
+  }
+  if (!edit) return;
+  const li = edit.closest("[data-event-id]");
+  if (li.querySelector("form")) return;
+  const d = li.dataset;
+  const trade = d.type !== "holding";
+  const sym = li.closest("[data-holding-page]").querySelector(".field-unit-symbol")?.textContent || "";
+  const form = document.createElement("form");
+  form.className = "holding-form";
+  form.dataset.holdingForm = "event";
+  form.innerHTML = `
+    <div class="holding-form-row">
+      ${trade ? `<label class="holding-field"><span>Type</span><select class="field select" name="type">
+        <option value="buy"${d.type === "buy" ? " selected" : ""}>Buy</option><option value="sell"${d.type === "sell" ? " selected" : ""}>Sell</option></select></label>` : ""}
+      <label class="holding-field"><span>Date</span><input class="field" type="date" name="date" value="${esc(d.date)}" required /></label>
+    </div>
+    <div class="holding-form-row">
+      <label class="holding-field"><span>Units</span><input class="field" name="quantity" inputmode="decimal" autocomplete="off" value="${esc(d.units)}" required /></label>
+      <label class="holding-field"><span>${trade ? "Total" : 'Cost in all <span class="muted">optional</span>'}</span>
+        <span class="field-unit"><span class="field-unit-symbol">${esc(sym)}</span><input class="field" name="amount" data-money inputmode="decimal" autocomplete="off" value="${esc(d.amount)}"${trade ? " required" : ""} /></span></label>
+      ${trade ? `<label class="holding-field"><span>Price per unit <span class="muted">optional</span></span>
+        <span class="field-unit"><span class="field-unit-symbol">${esc(sym)}</span><input class="field" name="price" inputmode="decimal" autocomplete="off" value="${esc(d.price)}" /></span></label>` : ""}
+    </div>
+    <div class="holding-form-actions">
+      <button class="btn btn-primary" type="submit">Save</button>
+      <button class="btn btn-ghost" type="button" data-event-cancel>Cancel</button>
+      <span class="spacer"></span>
+      <button class="btn btn-danger" type="button" data-event-delete>Delete</button>
+    </div>`;
+  li.appendChild(form);
+  // A price read from the statement no longer fits once the units or the
+  // total change: left blank, it's worked out from them.
+  const price = form.elements.price;
+  if (price) {
+    form.addEventListener("input", (ev) => {
+      if ((ev.target.name === "quantity" || ev.target.name === "amount") && price.value === d.price) price.value = "";
+    });
+  }
+  form.elements.quantity.focus();
 });
 
 // A balance panel (frag_balance_panel.html) records an account's balance on
@@ -3527,7 +3604,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Savings tab: one panel per savings account. A balance recorded or
   // deleted there updates the cards' alerts and the tab's count in place.
   document.querySelectorAll("#view-savings [data-balance-panel]").forEach((p) => initBalancePanel(p, refreshSavingsStatus));
-  document.querySelectorAll("#view-savings [data-savings-holdings]").forEach(initHoldingForms);
+  document.querySelectorAll("#view-savings [data-savings-holdings], #view-savings [data-holding-page]").forEach(initHoldingForms);
   // History: the Reconciled card opens a statement balance for a current or
   // credit account; closing it after a change reloads the page's figures.
   const modal = document.getElementById("reconcileModal");

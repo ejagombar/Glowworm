@@ -172,6 +172,8 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/savings/status", j(a.apiSavingsStatus))
 	mux.HandleFunc("POST /api/v1/accounts/{id}/holdings", j(a.apiHoldingRecord))
 	mux.HandleFunc("POST /api/v1/accounts/{id}/instruments/{iid}/prices", j(a.apiPriceRecord))
+	mux.HandleFunc("PATCH /api/v1/accounts/{id}/holding-events/{eid}", j(a.apiHoldingEventUpdate))
+	mux.HandleFunc("DELETE /api/v1/accounts/{id}/holding-events/{eid}", j(a.apiHoldingEventDelete))
 
 	mux.HandleFunc("GET /api/v1/transactions", j(a.apiTransactionsList))
 	mux.HandleFunc("POST /api/v1/transactions", j(a.apiTransactionCreate))

@@ -304,8 +304,12 @@ html:has(.app.shell), html:has(.app.shell) body { overflow: hidden; }
 /* Hidden amounts: the text stays (so nothing moves) but is see-through, with
    the same redaction bar over every value whatever its size. */
 body.privacy .stat-value:not(.no-blur):not(:empty),
-body.privacy .holdings-table .num:not(:empty),
+body.privacy .holdings-list .num:not(:empty),
 body.privacy .holding-detail:not(:empty),
+body.privacy .holding-stats dd:not(:empty),
+body.privacy .holding-event-amount:not(:empty),
+body.privacy .savings-card-balance:not(:empty),
+body.privacy .savings-card-summary .num:not(:empty),
 body.privacy .account-balance:not(.no-blur):not(:empty),
 body.privacy .cat-amount:not(.no-blur):not(:empty),
 body.privacy .num-value:not(.no-blur):not(:empty),
@@ -1399,6 +1403,14 @@ textarea.field { display: block; resize: vertical; min-height: 64px; line-height
 .valuation-date { color: var(--muted); min-width: 96px; }
 .valuation-value { flex: 1; font-family: var(--mono); }
 .valuation-diff { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+/* A narrow phone: the date over the value, so the row fits. */
+@media (max-width: 400px) {
+  .valuation-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; }
+  .valuation-date { min-width: 0; grid-column: 1; grid-row: 1; font-size: 12px; }
+  .valuation-value { grid-column: 1; grid-row: 2; }
+  .valuation-diff { grid-column: 2; grid-row: 1 / 3; }
+  .valuation-list li > .widget-btn { grid-column: 3; grid-row: 1 / 3; }
+}
 .valuation-diff.pos, .valuation-diff.ok { color: var(--primary); }
 .valuation-diff.neg, .valuation-diff.bad { color: var(--danger); }
 .setting-block {
@@ -2504,26 +2516,74 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .savings-returns .pos { color: var(--primary); }
 .savings-returns .neg { color: var(--danger); }
 
-/* Savings: the investments an account holds, and the forms to record a
-   holding or set a price. */
-.savings-holdings { margin: 0 0 12px; font-size: 13px; }
-.holdings-table { border-collapse: collapse; width: 100%; }
-.holdings-table th, .holdings-table td { padding: 5px 0; font-weight: 400; vertical-align: top; }
-.holdings-table td { text-align: right; padding-left: 14px; font-family: var(--mono); white-space: nowrap; }
-.holdings-table thead th { font-size: 11px; color: var(--muted); text-align: left; padding-bottom: 2px; }
-.holdings-table thead th.num { text-align: right; }
-.holdings-table tbody th { text-align: left; }
-.holdings-table tbody tr + tr th, .holdings-table tbody tr + tr td { border-top: 1px solid var(--line); }
-.holding-name { display: block; }
-.holding-detail { display: block; font-size: 11.5px; }
-.holdings-table tr.total th, .holdings-table tr.total td { font-weight: 600; }
-.holdings-table .pos { color: var(--primary); }
-.holdings-table .neg { color: var(--danger); }
-.holding-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
-.holding-form-wrap { flex: 1 1 100%; }
-.holding-form-wrap:not([open]) { flex: 0 0 auto; }
-.holding-form-wrap summary { cursor: pointer; color: var(--primary); font-size: 13px; list-style: none; }
+/* Savings: each account opens its own page (savings_account.html), and
+   each of its investments one more (savings_holding.html). */
+a.savings-link { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+a.savings-link:hover { border-color: var(--line-strong, var(--line)); }
+a.savings-link:active { background: var(--surface-2); }
+.savings-card-go { width: 18px; height: 18px; color: var(--muted); flex: none; }
+.savings-card-balance { font-family: var(--mono); font-size: 22px; font-weight: 600; }
+.savings-card-summary { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; }
+.savings-card-summary .num { font-family: var(--mono); white-space: nowrap; }
+.savings-card-summary .pos { color: var(--primary); }
+.savings-card-summary .neg { color: var(--danger); }
+.back-link { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 10px -4px; color: var(--primary); text-decoration: none; font-size: 14px; }
+.back-link .icon { width: 18px; height: 18px; }
+.savings-detail { display: flex; flex-direction: column; gap: 12px; max-width: 720px; min-width: 0; }
+.savings-detail-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.savings-detail-head { flex-wrap: wrap; }
+.savings-detail-head h2 { font-size: 20px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.savings-detail .savings-meta { margin-top: -6px; }
+.savings-detail .balance-panel { margin: 0; }
+.savings-section { min-width: 0; }
+.savings-section-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.savings-section .savings-returns { margin: 0; overflow-x: auto; }
+.holding-ids { flex-basis: 100%; margin: 0; font-size: 13px; }
+
+/* The investments an account holds. */
+.savings-holdings { font-size: 13px; }
+.holdings-list { list-style: none; margin: 0; padding: 0; }
+.holdings-list > li + li { border-top: 1px solid var(--line); }
+.holding-row { display: block; padding: 8px 0; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.holding-row:active { background: var(--surface-2); }
+.holding-row-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.holding-row .holding-name { color: var(--primary); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+.holding-detail { font-size: 12px; min-width: 0; }
+.holding-value, .holding-gain { font-family: var(--mono); white-space: nowrap; flex: none; }
+.holding-value { font-size: 13.5px; }
+.holding-gain { font-size: 12.5px; }
+.holding-gain.pos { color: var(--primary); }
+.holding-gain.neg { color: var(--danger); }
+.holdings-total { padding: 8px 0; font-weight: 600; }
+.holdings-empty { margin: 0 0 6px; }
+
+/* Forms to record a holding, set a price or edit a buy or sell. Fields
+   wrap onto their own lines on a narrow screen. */
+.holding-actions { margin-top: 8px; }
+.holding-form-wrap summary { cursor: pointer; color: var(--primary); font-size: 14px; list-style: none; padding: 4px 0; }
 .holding-form-wrap summary::-webkit-details-marker { display: none; }
-.holding-form { display: grid; gap: 8px; margin-top: 8px; }
-.holding-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.holding-form { display: grid; gap: 10px; margin-top: 8px; min-width: 0; }
+.holding-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; min-width: 0; }
+.holding-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-2, var(--muted)); min-width: 0; }
+.holding-field .muted { font-size: 11.5px; }
+.holding-form .field, .holding-form .field-unit { width: 100%; min-width: 0; box-sizing: border-box; }
+.holding-form input[type="date"] { -webkit-appearance: none; appearance: none; min-height: 40px; }
 .holding-form .field-hint { margin: 0; }
+.holding-form .btn { justify-self: start; }
+
+/* One investment: its figures and its buys, sells and recorded holdings. */
+.holding-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; margin: 0; }
+.holding-stats dt { font-size: 11.5px; color: var(--muted); }
+.holding-stats dd { margin: 2px 0 0; font-family: var(--mono); font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.holding-stats dd.pos { color: var(--primary); }
+.holding-stats dd.neg { color: var(--danger); }
+.holding-stats .holding-stat-note { font-family: inherit; font-size: 11.5px; font-weight: 400; }
+.holding-events { list-style: none; margin: 0; padding: 0; }
+.holding-events > li { display: flex; align-items: center; gap: 10px; padding: 8px 0; flex-wrap: wrap; }
+.holding-events > li + li { border-top: 1px solid var(--line); }
+.holding-event-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.holding-event-sub { font-size: 12px; }
+.holding-event-amount { font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+.holding-events .holding-form { flex: 1 1 100%; margin: 4px 0 2px; }
+.holding-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.holding-form-actions .spacer { flex: 1; }

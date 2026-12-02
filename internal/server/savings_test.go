@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The Savings tab keeps each savings account's balance; current and credit
+// Each savings account's page on the Savings tab keeps its balance; current and credit
 // accounts record a statement balance from History's Reconciled card, and the
 // account pop-up in Settings no longer records balances at all.
 func TestBalancesRecordedOnSavingsAndHistory(t *testing.T) {
@@ -20,12 +20,19 @@ func TestBalancesRecordedOnSavingsAndHistory(t *testing.T) {
 		return strings.Contains(body, `data-balance-panel data-account-id="`+id+`"`)
 	}
 
+	// The Savings tab lists the account; its balance is kept on its own page.
 	savings := c.do("GET", "/savings", "", "").Body.String()
-	if !panel(savings, "Easy Saver") {
-		t.Error("Savings has no balance panel for the savings account")
+	if !strings.Contains(savings, `href="/savings/Easy%20Saver"`) {
+		t.Error("Savings doesn't link to the savings account")
 	}
-	if panel(savings, "Current") {
+	if strings.Contains(savings, "/savings/Current") {
 		t.Error("Savings shows a current account")
+	}
+	if !panel(c.do("GET", "/savings/Easy%20Saver", "", "").Body.String(), "Easy Saver") {
+		t.Error("the savings account's page has no balance panel")
+	}
+	if code := c.do("GET", "/savings/Current", "", "").Code; code != 404 {
+		t.Errorf("a current account's savings page gave %d", code)
 	}
 
 	history := c.do("GET", "/history", "", "").Body.String()

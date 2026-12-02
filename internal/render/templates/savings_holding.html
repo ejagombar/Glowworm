@@ -1,0 +1,44 @@
+{{define "content"}}{{$a := .A}}
+<section class="view active savings-page" id="view-savings">
+  <a class="back-link" href="/savings/{{$a.ID}}"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg>{{$a.Name}}</a>
+  <article class="savings-detail" data-holding-page data-account-id="{{$a.ID}}" data-instrument-id="{{.Instrument.ID}}">
+    <div class="savings-detail-head">
+      <h2 class="savings-card-name">{{.Instrument.Name}}</h2>
+      {{if or .Instrument.ISIN .Instrument.Ticker}}<p class="muted holding-ids">{{with .Instrument.Ticker}}{{.}}{{end}}{{if and .Instrument.Ticker .Instrument.ISIN}} · {{end}}{{with .Instrument.ISIN}}{{.}}{{end}}</p>{{end}}
+    </div>
+    <dl class="panel holding-stats">
+      {{range .Stats}}<div><dt>{{.Label}}</dt><dd class="num{{with .Class}} {{.}}{{end}}">{{.Value}}</dd>{{with .Note}}<dd class="muted holding-stat-note">{{.}}</dd>{{end}}</div>{{end}}
+    </dl>
+    <section class="panel savings-section">
+      <details class="holding-form-wrap">
+        <summary>Set a price</summary>
+        <form class="holding-form" data-holding-form="price">
+          <div class="holding-form-row">
+            <label class="holding-field"><span>Price per unit</span>
+              <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="price" inputmode="decimal" autocomplete="off" required placeholder="4.56" /></span></label>
+            <label class="holding-field"><span>On</span><input class="field" name="date" type="date" /></label>
+          </div>
+          <button class="btn btn-primary" type="submit">Set price</button>
+        </form>
+      </details>
+    </section>
+    <section class="panel savings-section">
+      <h3 class="savings-section-title">Buys, sells and recorded holdings</h3>
+      {{if .Events}}
+      <ul class="holding-events">{{range .Events}}
+        <li data-event-id="{{.ID}}" data-type="{{.Type}}" data-date="{{.Date}}" data-units="{{.Units}}" data-amount="{{.AmountInput}}" data-price="{{.Price}}">
+          <div class="holding-event-main">
+            <span class="holding-event-label">{{.Label}}</span>
+            <span class="muted holding-event-sub">{{dayMonthYear .Date}}{{if eq .Source "import"}} · imported{{end}}</span>
+          </div>
+          <span class="num holding-event-amount">{{if .Amount}}{{.Amount}}{{else}}—{{end}}</span>
+          <button type="button" class="widget-btn" data-event-edit title="Edit" aria-label="Edit"><svg class="icon"><use href="#i-edit"/></svg></button>
+        </li>{{end}}
+      </ul>
+      {{else}}
+      <p class="muted">None left. Record a holding from the account's page.</p>
+      {{end}}
+    </section>
+  </article>
+</section>
+{{end}}

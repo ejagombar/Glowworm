@@ -1,7 +1,9 @@
 package server
 
 import (
+	"math/big"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/ejagombar/Glowworm/internal/core/holdings"
@@ -16,11 +18,13 @@ import (
 // either.
 type savingsHoldings struct {
 	AccountID string
+	count     int
 	Name      string // the account's
 	Symbol    string
 	Rows      []holdingRow
 	Total     string
 	TotalGain *valDiff
+	total     string // even for one holding
 	// Names of every investment known, offered when recording a holding.
 	Known []string
 }
@@ -67,6 +71,10 @@ func holdingsOf(b *ledger.Book, acc *ledger.Account, display string) *savingsHol
 		}
 		v.Rows = append(v.Rows, r)
 	}
+	v.count = len(v.Rows)
+	if allValued && len(v.Rows) > 0 {
+		v.total = money.Format(total, cc)
+	}
 	if len(v.Rows) > 1 && allValued {
 		v.Total = money.Format(total, cc)
 		if allGain {
@@ -74,6 +82,18 @@ func holdingsOf(b *ledger.Book, acc *ledger.Account, display string) *savingsHol
 		}
 	}
 	return v
+}
+
+// Line is the holdings as the Savings page sums them up: "3 investments ·
+// £12,345.00", or "" with none.
+func (v *savingsHoldings) Line() string {
+	switch {
+	case v.count == 0:
+		return ""
+	case v.total != "":
+		return countOf(v.count, "investment") + " · " + v.total
+	}
+	return countOf(v.count, "investment")
 }
 
 // fmtPrice shows a price per unit with the currency's decimals, or more
@@ -117,4 +137,128 @@ func (a *App) apiPriceRecord(w http.ResponseWriter, r *http.Request) error {
 	}
 	writeJSON(w, map[string]any{"id": id})
 	return nil
+}
+
+// holdingPage is one investment in a savings account: what it's worth and
+// how it's done, its price, and its buys, sells and recorded holdings.
+type holdingPage struct {
+	A          *savingsCard
+	Instrument *ledger.Instrument
+	Symbol     string
+	Stats      []holdingStat
+	Events     []holdingEventRow
+}
+
+type holdingStat struct {
+	Label, Value, Class, Note string
+}
+
+type holdingEventRow struct {
+	ID, Date, Type, Label, Amount, Units, AmountInput, Price, Source string
+}
+
+func (a *App) handleSavingsHolding(w http.ResponseWriter, r *http.Request) error {
+	base, err := a.base(w, r, "savings", "Savings")
+	if err != nil {
+		return err
+	}
+	sc, book, acc, err := a.savingsAccount(w, r, base)
+	if sc == nil {
+		return err
+	}
+	in := book.Instrument(r.PathValue("iid"))
+	if in == nil {
+		http.NotFound(w, r)
+		return nil
+	}
+	base.Title = in.Name
+	cc := acc.Currency
+	if cc == "" {
+		cc = base.Currency
+	}
+	p := &holdingPage{A: sc, Instrument: in, Symbol: money.Symbol(cc)}
+	h := ledger.Holding{Instrument: in}
+	for _, x := range book.Holdings(acc, book.Today) {
+		if x.Instrument.ID == in.ID {
+			h = x
+		}
+	}
+	p.Stats = append(p.Stats, holdingStat{Label: "Units", Value: importer.FormatQuantity(h.Quantity)})
+	if h.Valued {
+		p.Stats = append(p.Stats,
+			holdingStat{Label: "Value", Value: money.Format(h.Value, cc)},
+			holdingStat{Label: "Price", Value: fmtPrice(h.Price, cc), Note: shortDate(h.PriceDate)})
+	} else {
+		p.Stats = append(p.Stats, holdingStat{Label: "Value", Value: "—", Note: "no price yet"})
+	}
+	if h.CostKnown {
+		p.Stats = append(p.Stats, holdingStat{Label: "Cost", Value: money.Format(h.Cost, cc)})
+	}
+	if g, ok := h.Gain(); ok {
+		p.Stats = append(p.Stats, holdingStat{Label: "Gain", Value: money.FormatSigned(g, cc), Class: signClass(g)})
+	}
+	if h.Dividends != 0 {
+		p.Stats = append(p.Stats, holdingStat{Label: "Dividends", Value: money.Format(h.Dividends, cc), Class: "pos"})
+	}
+	evs, err := a.Holdings.Events(acc.ID, in.ID)
+	if err != nil {
+		return err
+	}
+	for _, e := range evs {
+		row := holdingEventRow{ID: e.ID, Date: e.Date, Type: e.Type, Units: e.Units, Price: e.Price, Source: e.Source}
+		switch e.Type {
+		case "buy":
+			row.Label = "Bought " + e.Units + " units"
+		case "sell":
+			row.Label = "Sold " + e.Units + " units"
+		default:
+			row.Label = "Held " + e.Units + " units"
+		}
+		if e.AmountMinor != nil {
+			row.Amount = money.Format(*e.AmountMinor, cc)
+			row.AmountInput = plainAmount(*e.AmountMinor, cc)
+		}
+		p.Events = append(p.Events, row)
+	}
+	return a.Render.Render(w, "savings_holding", struct {
+		*viewBase
+		*holdingPage
+	}{base, p})
+}
+
+func (a *App) apiHoldingEventUpdate(w http.ResponseWriter, r *http.Request) error {
+	var in holdings.EventInput
+	if err := decodeBody(r, &in); err != nil {
+		return err
+	}
+	if err := a.Holdings.UpdateEvent(r.PathValue("id"), r.PathValue("eid"), in); err != nil {
+		return err
+	}
+	writeJSON(w, map[string]any{"ok": true})
+	return nil
+}
+
+func (a *App) apiHoldingEventDelete(w http.ResponseWriter, r *http.Request) error {
+	if err := a.Holdings.DeleteEvent(r.PathValue("id"), r.PathValue("eid")); err != nil {
+		return err
+	}
+	writeJSON(w, map[string]any{"ok": true})
+	return nil
+}
+
+func countOf(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
+}
+
+// plainAmount is an amount as a form field shows it to edit: "1250.00".
+func plainAmount(minor int64, cc string) string {
+	e := money.Exponent(cc)
+	if e == 0 {
+		return strconv.FormatInt(minor, 10)
+	}
+	r := new(big.Rat).SetFrac(big.NewInt(minor), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(e)), nil))
+	return r.FloatString(e)
 }

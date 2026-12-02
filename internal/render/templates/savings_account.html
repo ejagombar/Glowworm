@@ -1,0 +1,26 @@
+{{define "content"}}{{$a := .A}}
+<section class="view active savings-page" id="view-savings">
+  <a class="back-link" href="/savings"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg>Savings</a>
+  <article class="savings-detail{{if $a.Due}} is-due{{end}}" data-savings-account="{{$a.ID}}">
+    <div class="savings-card-head savings-detail-head">
+      <span class="account-dot" style="background:{{$a.Color}}"></span>
+      <h2 class="savings-card-name">{{$a.Name}}</h2>
+      {{if $a.RefLast4}}<span class="muted savings-card-ref">···· {{$a.RefLast4}}</span>{{end}}
+    </div>
+    <div class="savings-meta">
+      <span class="savings-age{{if $a.Due}} due{{end}}">{{if $a.Due}}<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{{end}}{{$a.StatusText}}</span>
+    </div>
+    <div class="panel">
+      {{template "balance-panel" dict "A" $a.Card "Currency" $.Currency "Symbol" (symbol $.Currency) "Vals" $a.Vals "Diffs" $a.Diffs "Loaded" true}}
+    </div>
+    <section class="panel savings-section" data-savings-returns-wrap{{if not $a.Returns}} hidden{{end}}>
+      <h3 class="savings-section-title">Returns</h3>
+      <div class="savings-returns" data-savings-returns>{{with $a.Returns}}{{template "savings-returns" .}}{{end}}</div>
+    </section>
+    <section class="panel savings-section">
+      <h3 class="savings-section-title">Holdings</h3>
+      <div class="savings-holdings" data-savings-holdings data-account-id="{{$a.ID}}">{{with $a.Holdings}}{{template "savings-holdings" .}}{{end}}</div>
+    </section>
+  </article>
+</section>
+{{end}}
