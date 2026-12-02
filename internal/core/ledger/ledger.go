@@ -40,6 +40,8 @@ type Book struct {
 	ReminderDays int
 	Accounts     []*Account
 	byID         map[string]*Account
+	instruments  map[string]*Instrument
+	prices       map[string][]pricePoint // by instrument, oldest first
 }
 
 // Account is one account and its history.
@@ -55,6 +57,9 @@ type Account struct {
 
 	days []Day // computed once, on first use
 	done bool
+
+	events    map[string][]holdingEvent // by instrument, oldest first
+	dividends map[string][]dividend     // by instrument
 }
 
 // Flows is what an account's transactions did over a span, each figure as
@@ -118,6 +123,9 @@ func Load(ctx context.Context, q Querier, today string) (*Book, error) {
 		return nil, err
 	}
 	if err := b.loadSettings(ctx, q); err != nil {
+		return nil, err
+	}
+	if err := b.loadHoldings(ctx, q); err != nil {
 		return nil, err
 	}
 	// Worked out now, so the book is read-only from here and can be shared.
