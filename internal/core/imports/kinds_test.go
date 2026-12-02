@@ -143,3 +143,53 @@ func TestActivityExportKinds(t *testing.T) {
 		t.Fatalf("next export: %s, %d rows, %v", b.Status, b.Rows, deref(b.ParseError))
 	}
 }
+
+// A schema saved before investments were read keeps working as saved,
+// and offers the investment columns when its columns are changed.
+func TestSavedSchemaSuggestsHoldingColumns(t *testing.T) {
+	s := newTestService(t)
+	const ts = "2026-01-01T00:00:00Z"
+	mustExec(t, s, `INSERT INTO accounts (id, name, type, color, currency, created_at, updated_at)
+		VALUES ('isa', 'ISA', 'savings', '#0e6f51', 'GBP', ?, ?)`, ts, ts)
+	data, err := os.ReadFile("../../../testdata/broker-activity.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := "isa"
+	b, err := s.Upload("activity.csv", data, &acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cols []importer.ColumnMap
+	for _, c := range b.Detection.Columns {
+		if !importer.IsHoldingRole(c.Role) {
+			cols = append(cols, c)
+		}
+	}
+	kinds := map[string]string{"DIVIDEND": importer.KindDividend, "BUY": importer.KindSkip}
+	m := &importer.Mapping{Kind: importer.KindCSV, HasHeader: true, Delimiter: ",", Columns: cols, Kinds: kinds}
+	if _, err := s.ApplySchemaPublic(b.ID, m, data); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Confirm(b.ID, acc, "Broker activity"); err != nil {
+		t.Fatal(err)
+	}
+	next := strings.NewReplacer("2026-05-", "2026-07-", "2026-06-", "2026-08-").Replace(string(data))
+	if b, err = s.Upload("again.csv", []byte(next), &acc); err != nil {
+		t.Fatal(err)
+	}
+	d := b.Detection
+	if d.MatchedSchema == "" || b.Status != "awaiting_review" {
+		t.Fatalf("not read with the saved schema: %s %q", b.Status, d.MatchedSchema)
+	}
+	got := map[string]string{}
+	for _, c := range d.Suggested {
+		got[c.Role] = c.Source
+	}
+	if got[importer.RoleISIN] != "ISIN" || got[importer.RoleTicker] != "Ticker" || got[importer.RoleQuantity] != "Quantity" {
+		t.Errorf("suggested = %v", got)
+	}
+	if d.Kinds["BUY"] != importer.KindSkip {
+		t.Errorf("the saved kinds changed: %v", d.Kinds)
+	}
+}

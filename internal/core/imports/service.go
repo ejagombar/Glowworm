@@ -90,6 +90,9 @@ type Detection struct {
 	Kinds       map[string]string   `json:"kinds,omitempty"`
 	Values      map[string][]string `json:"values,omitempty"`
 	KindGuesses map[string]string   `json:"kind_guesses,omitempty"`
+	// Suggested are columns for investments that a saved schema predating
+	// them doesn't map, offered when its columns are changed.
+	Suggested []importer.ColumnMap `json:"suggested,omitempty"`
 }
 
 // maxColumnValues is the most different values a column can have and still
@@ -137,6 +140,23 @@ func (det *Detection) fillValues(table [][]string, hasHeader bool) {
 	}
 	if len(guesses) > 0 {
 		det.KindGuesses = guesses
+	}
+}
+
+// suggestHoldingColumns offers the investment columns AutoMapping finds
+// that a saved mapping doesn't use.
+func (det *Detection) suggestHoldingColumns(kind importer.Kind, m *importer.Mapping) {
+	if (kind != importer.KindCSV && kind != importer.KindXLSX) || len(det.Sample) == 0 {
+		return
+	}
+	used := map[string]bool{}
+	for _, c := range m.Columns {
+		used[c.Role], used["col:"+c.Source] = true, true
+	}
+	for _, c := range importer.AutoMapping(kind, det.Sample[0], det.Sample[1:]).Columns {
+		if importer.IsHoldingRole(c.Role) && !used[c.Role] && !used["col:"+c.Source] {
+			det.Suggested = append(det.Suggested, c)
+		}
 	}
 }
 
@@ -292,6 +312,7 @@ func (s *Service) applySavedSchema(batchID string, m *importer.Mapping, schema *
 	det.BankHint = schema.BankHint
 	det.DateFormat = m.DateFormat
 	det.Amount, det.FXRates, det.Kinds = m.Amount, m.FXRates, m.Kinds
+	det.suggestHoldingColumns(importer.Kind(det.Kind), m)
 	if schema.AccountID != nil {
 		if _, err := s.DB.Exec(`UPDATE import_batches SET account_id = ? WHERE id = ?`, *schema.AccountID, batchID); err != nil {
 			return nil, err
@@ -838,13 +859,15 @@ type StagedRow struct {
 	OriginalAmountMinor   *int64   `json:"original_amount_minor,omitempty"`
 	OriginalCurrency      string   `json:"original_currency,omitempty"`
 	Kind                  string   `json:"kind,omitempty"`
+	// A trade's units, as the review shows them.
+	Units string `json:"units,omitempty"`
 }
 
 func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsReview, duplicates int, err error) {
 	brows, e := s.DB.Query(`SELECT st.id, st.line_no, st.date, st.description, st.destination_text, st.amount_minor, st.currency,
 		st.proposed_category_id, COALESCE(c.name,''), st.category_source, st.category_confidence, st.needs_review, st.duplicate_of,
 		st.suggested_category_id, COALESCE(sc.name,''), st.suggested_confidence,
-		st.original_amount_minor, COALESCE(st.original_currency, ''), st.kind
+		st.original_amount_minor, COALESCE(st.original_currency, ''), st.kind, st.holding
 		FROM import_staging st
 		LEFT JOIN categories c ON c.id = st.proposed_category_id
 		LEFT JOIN categories sc ON sc.id = st.suggested_category_id
@@ -858,10 +881,17 @@ func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsRev
 		var catID, dup, sugID sql.NullString
 		var conf, sugConf sql.NullFloat64
 		var needs int
+		var holding string
 		if e := brows.Scan(&r.ID, &r.Line, &r.Date, &r.Description, &r.Destination, &r.AmountMinor, &r.Currency,
 			&catID, &r.CategoryName, &r.CategorySource, &conf, &needs, &dup,
-			&sugID, &r.SuggestedCategoryName, &sugConf, &r.OriginalAmountMinor, &r.OriginalCurrency, &r.Kind); e != nil {
+			&sugID, &r.SuggestedCategoryName, &sugConf, &r.OriginalAmountMinor, &r.OriginalCurrency, &r.Kind, &holding); e != nil {
 			return nil, 0, 0, 0, e
+		}
+		if importer.IsTrade(r.Kind) && holding != "" {
+			var h stagedHolding
+			if json.Unmarshal([]byte(holding), &h) == nil {
+				r.Units = importer.FormatQuantity(h.Quantity)
+			}
 		}
 		r.Type = typeFor(r.AmountMinor)
 		r.GroupKey = GroupKey(r.Description, r.Destination, r.AmountMinor)

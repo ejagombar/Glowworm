@@ -224,7 +224,8 @@ DATABASE (SQLite). Tables you may query:
 - instruments(id, name, isin, ticker): the investments.
 - holding_events(id, account_id, instrument_id, date, type TEXT
   'buy'|'sell'|'holding', quantity INTEGER [units x 100000000], amount_minor
-  [negative for a buy], price, source, deleted_at): buys and sells from
+  [positive: what a buy cost or a sell raised; a holding's is its cost],
+  price, source, deleted_at): buys and sells from
   imports, and holdings the user recorded ('holding' sets the quantity on
   that date). Prefer the holdings table.
 - instrument_prices(id, instrument_id, date, price TEXT, currency, deleted_at):

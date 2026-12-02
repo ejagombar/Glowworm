@@ -170,3 +170,13 @@ func FormatQuantity(q int64) string {
 	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
 	return sign + s
 }
+
+// IsHoldingRole is whether a column role says which investment a row is
+// for, or a trade's details.
+func IsHoldingRole(role string) bool {
+	switch role {
+	case RoleISIN, RoleTicker, RoleQuantity, RolePrice, RoleSide:
+		return true
+	}
+	return false
+}
