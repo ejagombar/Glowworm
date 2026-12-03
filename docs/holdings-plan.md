@@ -152,9 +152,10 @@ currency and SEDOL can be added when something needs them.
   so it runs with foreign keys off and checks them before committing.
 - Pages: the Savings tab lists accounts with a one-line summary; each
   account's page (`/savings/{id}`) has its balance, returns and holdings
-  and a form to record a holding; each investment's page
+  and a form to record a holding (its worth, if given, sets the price that
+  day: worth over units); each investment's page
   (`/savings/{id}/holdings/{instrument}`) has its figures, a form to set a
-  price, and its buys, sells and recorded holdings.
+  price (per unit, or a worth divided by the units held that day), and its buys, sells and recorded holdings.
 - Editing a single buy, sell or recorded holding (a buy can become a sell;
   an imported trade keeps its dedupe hash) and deleting one. All of
   recording, pricing, editing and deleting are undoable from History.

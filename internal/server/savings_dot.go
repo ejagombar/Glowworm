@@ -32,8 +32,8 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	type status struct {
-		Due         bool          `json:"due"`
-		Text        string        `json:"text"`
+		Due          bool          `json:"due"`
+		Text         string        `json:"text"`
 		ReturnsHTML  template.HTML `json:"returns_html"`
 		HoldingsHTML template.HTML `json:"holdings_html"`
 	}

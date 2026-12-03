@@ -8,6 +8,7 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core/audit"
 	"github.com/ejagombar/Glowworm/internal/core/auditexec"
 	"github.com/ejagombar/Glowworm/internal/core/holdings"
+	"github.com/ejagombar/Glowworm/internal/importer"
 	"github.com/ejagombar/Glowworm/internal/store"
 	"github.com/ejagombar/Glowworm/internal/store/repos"
 )
@@ -157,5 +158,52 @@ func TestEditAndDeleteTrade(t *testing.T) {
 	evs, err := svc.Events("a1", "i1")
 	if err != nil || len(evs) != 1 || evs[0].Units != "40" || *evs[0].AmountMinor != 100000 {
 		t.Errorf("events = %+v %v", evs, err)
+	}
+}
+
+// A holding recorded with what it's worth sets the price that day (worth
+// over units); the holding and the price are undone on their own.
+func TestHoldingWorthSetsPrice(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`INSERT INTO accounts (id, name, type, color, currency, created_at, updated_at)
+		VALUES ('a1','ISA','savings','#000','','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	writer := &audit.Writer{DB: db}
+	svc := &holdings.Service{DB: db, Audit: writer, Clock: clock.New("Europe/London")}
+	engine := audit.NewEngine(db, writer)
+	x := &auditexec.Executor{DB: db, Txs: &repos.Transactions{DB: db}, Accounts: &repos.Accounts{DB: db}, Categories: &repos.Categories{DB: db}}
+
+	if _, err := svc.RecordHolding("a1", holdings.HoldingInput{Ident: holdings.Ident{Name: "Fund"}, Date: "2026-06-01", Quantity: "12.5", Value: "£1,000.00"}); err != nil {
+		t.Fatal(err)
+	}
+	var price, date string
+	if err := db.QueryRow(`SELECT price, date FROM instrument_prices WHERE deleted_at IS NULL`).Scan(&price, &date); err != nil || price != "80" || date != "2026-06-01" {
+		t.Fatalf("price = %q on %s, %v", price, date, err)
+	}
+	var e int64
+	_ = db.QueryRow(`SELECT id FROM audit_entries WHERE action = 'price.recorded'`).Scan(&e)
+	if _, err := engine.Undo(e, x.Apply); err != nil {
+		t.Fatal(err)
+	}
+	var held, prices int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM holding_events WHERE deleted_at IS NULL`).Scan(&held)
+	_ = db.QueryRow(`SELECT COUNT(*) FROM instrument_prices WHERE deleted_at IS NULL`).Scan(&prices)
+	if held != 1 || prices != 0 {
+		t.Errorf("after undoing the price: %d holdings, %d prices", held, prices)
+	}
+
+	if _, err := svc.RecordHolding("a1", holdings.HoldingInput{Ident: holdings.Ident{Name: "Fund"}, Quantity: "0", Value: "10"}); err == nil {
+		t.Error("a worth with no units was taken")
+	}
+	for in, want := range map[[2]string]string{{"1,234.56", "3"}: "411.52", {"10", "3"}: "3.33333333", {"0.01", "1000"}: "0.00001"} {
+		q, _ := importer.ParseQuantity(in[1])
+		if got, err := holdings.PriceOfValue(in[0], q, "GBP"); err != nil || got != want {
+			t.Errorf("PriceOfValue(%s, %s) = %q, %v; want %s", in[0], in[1], got, err, want)
+		}
 	}
 }

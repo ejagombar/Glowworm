@@ -131,12 +131,43 @@ func (a *App) apiPriceRecord(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeBody(r, &in); err != nil {
 		return err
 	}
+	if strings.TrimSpace(in.Price) == "" && strings.TrimSpace(in.Value) != "" {
+		price, err := a.priceOfValue(r, in)
+		if err != nil {
+			return err
+		}
+		in.Price = price
+	}
 	id, err := a.Holdings.RecordPrice(r.PathValue("id"), r.PathValue("iid"), in)
 	if err != nil {
 		return err
 	}
 	writeJSON(w, map[string]any{"id": id})
 	return nil
+}
+
+// priceOfValue is the price per unit that makes the units of the
+// investment held on in's day worth in.Value.
+func (a *App) priceOfValue(r *http.Request, in holdings.PriceInput) (string, error) {
+	book, err := a.book(r.Context())
+	if err != nil {
+		return "", err
+	}
+	acc := book.Account(r.PathValue("id"))
+	if acc == nil {
+		return "", &holdings.ValidationError{Message: "That account no longer exists"}
+	}
+	date := in.Date
+	if date == "" {
+		date = a.Clock.Today()
+	}
+	var q int64
+	for _, h := range book.Holdings(acc, date) {
+		if h.Instrument.ID == r.PathValue("iid") {
+			q = h.Quantity
+		}
+	}
+	return holdings.PriceOfValue(in.Value, q, acc.Currency)
 }
 
 // holdingPage is one investment in a savings account: what it's worth and

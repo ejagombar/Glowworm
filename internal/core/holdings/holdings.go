@@ -136,6 +136,9 @@ type HoldingInput struct {
 	Date     string `json:"date"`
 	Quantity string `json:"quantity"`
 	Cost     string `json:"cost"`
+	// Value is what the holding was worth that day, optional; given, it
+	// sets the investment's price that day: Value divided by the units.
+	Value string `json:"value"`
 }
 
 // RecordHolding records a holding set by hand, logged so it can be undone.
@@ -161,6 +164,12 @@ func (s *Service) RecordHolding(accountID string, in HoldingInput) (string, erro
 			return "", &ValidationError{Message: "Enter what it cost in all, e.g. 1250.00, or leave it blank"}
 		}
 		cost = n
+	}
+	price := ""
+	if strings.TrimSpace(in.Value) != "" {
+		if price, err = PriceOfValue(in.Value, q, acc.currency); err != nil {
+			return "", err
+		}
 	}
 	var id string
 	err = s.DB.WithTx(func(tx *sql.Tx) error {
@@ -199,6 +208,11 @@ func (s *Service) RecordHolding(accountID string, in HoldingInput) (string, erro
 			After:  map[string]any{"account_id": accountID, "instrument_id": instID, "date": in.Date, "quantity": q, "cost_minor": cost},
 			Revert: map[string]any{"holding_event_id": id},
 		})
+		if err != nil || price == "" {
+			return err
+		}
+		// The price it gives is logged on its own, so either can be undone.
+		_, err = insertPrice(tx, s.Audit, instID, name, in.Date, price, acc.currency)
 		return err
 	})
 	if err == nil && s.AfterChange != nil {
@@ -207,11 +221,31 @@ func (s *Service) RecordHolding(accountID string, in HoldingInput) (string, erro
 	return id, err
 }
 
+// PriceOfValue is the price of one unit when quantity units are worth
+// value (in currency, as written: "1,250.00").
+func PriceOfValue(value string, quantity int64, currency string) (string, error) {
+	n, err := money.Parse(strings.ReplaceAll(strings.TrimLeft(strings.TrimSpace(value), "£$€"), ",", ""), currency)
+	if err != nil || n <= 0 {
+		return "", &ValidationError{Message: "Enter what it was worth in all, e.g. 1250.00"}
+	}
+	if quantity <= 0 {
+		return "", &ValidationError{Message: "No units were held that day to work out a price from"}
+	}
+	minorPerUnit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(money.Exponent(currency))), nil)
+	// price = (n / 10^exp) / (quantity / QuantityScale)
+	r := new(big.Rat).SetFrac(new(big.Int).Mul(big.NewInt(n), big.NewInt(importer.QuantityScale)),
+		new(big.Int).Mul(big.NewInt(quantity), minorPerUnit))
+	return strings.TrimRight(strings.TrimRight(r.FloatString(8), "0"), "."), nil
+}
+
 // PriceInput is an investment's price per unit on a day, in the account's
-// currency.
+// currency. Value, what the units held that day were worth in all, can be
+// given instead of Price; the caller divides it by the units (see
+// PriceOfValue), as only the ledger knows them.
 type PriceInput struct {
 	Date  string `json:"date"`
 	Price string `json:"price"`
+	Value string `json:"value,omitempty"`
 }
 
 // RecordPrice records an investment's price set by hand, in the currency
@@ -238,20 +272,8 @@ func (s *Service) RecordPrice(accountID, instrumentID string, in PriceInput) (st
 		if err := tx.QueryRow(`SELECT name FROM instruments WHERE id = ?`, instrumentID).Scan(&name); err != nil {
 			return &ValidationError{Message: "That investment no longer exists"}
 		}
-		id = util.NewID()
-		if _, err := tx.Exec(`INSERT INTO instrument_prices (id, instrument_id, date, price, currency, source, created_at)
-			VALUES (?,?,?,?,?,'manual',?)`, id, instrumentID, in.Date, price, acc.currency, util.NowStr()); err != nil {
-			return err
-		}
-		_, err := s.Audit.Write(tx, audit.Input{
-			Actor: core.ActorUser, Action: "price.recorded",
-			EntityType: "price", EntityID: id,
-			Title:  "Set a price",
-			Sub:    fmt.Sprintf("%s · %s", name, in.Date),
-			Diff:   []audit.DiffLine{audit.Add(price + " " + acc.currency + " a unit")},
-			After:  map[string]any{"instrument_id": instrumentID, "date": in.Date, "price": price, "currency": acc.currency},
-			Revert: map[string]any{"price_id": id},
-		})
+		var err error
+		id, err = insertPrice(tx, s.Audit, instrumentID, name, in.Date, price, acc.currency)
 		return err
 	})
 	if err == nil && s.AfterChange != nil {
@@ -284,4 +306,23 @@ func abs(v int64) int64 {
 		return -v
 	}
 	return v
+}
+
+// insertPrice records a price set by hand and logs it so it can be undone.
+func insertPrice(tx *sql.Tx, w *audit.Writer, instrumentID, name, date, price, currency string) (string, error) {
+	id := util.NewID()
+	if _, err := tx.Exec(`INSERT INTO instrument_prices (id, instrument_id, date, price, currency, source, created_at)
+		VALUES (?,?,?,?,?,'manual',?)`, id, instrumentID, date, price, currency, util.NowStr()); err != nil {
+		return "", err
+	}
+	_, err := w.Write(tx, audit.Input{
+		Actor: core.ActorUser, Action: "price.recorded",
+		EntityType: "price", EntityID: id,
+		Title:  "Set a price",
+		Sub:    fmt.Sprintf("%s · %s", name, date),
+		Diff:   []audit.DiffLine{audit.Add(price + " " + currency + " a unit")},
+		After:  map[string]any{"instrument_id": instrumentID, "date": date, "price": price, "currency": currency},
+		Revert: map[string]any{"price_id": id},
+	})
+	return id, err
 }

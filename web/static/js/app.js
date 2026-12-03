@@ -3412,6 +3412,13 @@ function refreshSavingsStatus() {
 // units of an investment are held on a day, or set an investment's price.
 // Either is logged and can be undone from History.
 function initHoldingForms(root) {
+  // Setting a price takes a price per unit or a worth in all: typing one clears the other.
+  root.querySelectorAll('[data-holding-form="price"]').forEach((form) => {
+    form.addEventListener("input", (e) => {
+      const other = { price: "value", value: "price" }[e.target.name];
+      if (other && e.target.value) form.elements[other].value = "";
+    });
+  });
   root.querySelectorAll('[data-holding-form] input[type="date"]').forEach((d) => {
     if (!d.value) d.value = localISODate();
     d.max = localISODate();
@@ -3430,12 +3437,13 @@ document.addEventListener("submit", (e) => {
   switch (form.dataset.holdingForm) {
     case "record":
       url = `/api/v1/accounts/${id}/holdings`;
-      body = { name: f("name"), isin: f("isin"), ticker: f("ticker"), quantity: num("quantity"), cost: num("cost"), date: f("date") };
+      body = { name: f("investment"), isin: f("isin"), ticker: f("ticker"), quantity: num("quantity"), cost: num("cost"), value: num("value"), date: f("date") };
       done = "Holding recorded";
       break;
     case "price":
       url = `/api/v1/accounts/${id}/instruments/${encodeURIComponent(page.dataset.instrumentId)}/prices`;
-      body = { price: num("price"), date: f("date") };
+      if (!num("price") && !num("value")) { toast("Enter the price of one unit, or what it's worth in all"); return; }
+      body = { price: num("price"), value: num("value"), date: f("date") };
       done = "Price set";
       break;
     case "event":

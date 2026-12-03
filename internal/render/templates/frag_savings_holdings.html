@@ -18,7 +18,7 @@
     <summary>Record a holding</summary>
     <form class="holding-form" data-holding-form="record">
       <label class="holding-field"><span>Investment</span>
-        <input class="field" name="name" list="holdingNames-{{.AccountID}}" autocomplete="off" required placeholder="e.g. Global Index Fund" /></label>
+        <input class="field" name="investment" list="holdingNames-{{.AccountID}}" autocomplete="off" required placeholder="e.g. Global Index Fund" /></label>
       <datalist id="holdingNames-{{.AccountID}}">{{range .Known}}<option value="{{.}}"></option>{{end}}</datalist>
       <div class="holding-form-row">
         <label class="holding-field"><span>ISIN <span class="muted">optional</span></span><input class="field" name="isin" autocomplete="off" /></label>
@@ -26,11 +26,15 @@
       </div>
       <div class="holding-form-row">
         <label class="holding-field"><span>Units held</span><input class="field" name="quantity" inputmode="decimal" autocomplete="off" required placeholder="12.5" /></label>
+        <label class="holding-field"><span>On</span><input class="field" name="date" type="date" /></label>
+      </div>
+      <div class="holding-form-row">
+        <label class="holding-field"><span>Worth <span class="muted">optional</span></span>
+          <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="value" data-money inputmode="decimal" autocomplete="off" /></span></label>
         <label class="holding-field"><span>Cost in all <span class="muted">optional</span></span>
           <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="cost" data-money inputmode="decimal" autocomplete="off" /></span></label>
       </div>
-      <label class="holding-field"><span>On</span><input class="field" name="date" type="date" /></label>
-      <p class="field-hint">What a statement shows on a day. It replaces the units worked out from buys and sells up to then.</p>
+      <p class="field-hint">What a statement shows on a day. It replaces the units worked out from buys and sells up to then. Its worth sets the price that day; its cost is what you paid, for working out the gain.</p>
       <button class="btn btn-primary" type="submit">Record holding</button>
     </form>
   </details>
