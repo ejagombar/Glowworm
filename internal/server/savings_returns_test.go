@@ -9,10 +9,10 @@ import (
 	"github.com/ejagombar/Glowworm/internal/store"
 )
 
-// The Savings card splits returns into dividends, interest, fees and
-// growth once the transactions show any, at the latest update and in all,
-// and notes what's been earned since the latest update.
-func TestReturnsOfSplitsByKind(t *testing.T) {
+// An account's returns are for the selected period: dividends, interest
+// and fees on the day they're paid, growth on the day a balance is
+// recorded, split by kind once the transactions show any.
+func TestReturnsOfPeriod(t *testing.T) {
 	db, err := store.Open(t.TempDir() + "/t.db")
 	if err != nil {
 		t.Fatal(err)
@@ -40,30 +40,47 @@ func TestReturnsOfSplitsByKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := returnsOf(b.Account("isa"), "GBP")
-	if r == nil || len(r.Heads) != 2 || r.Heads[0].Since != "1 Mar 2026" || r.Heads[1].Since != "1 Jan 2026" {
-		t.Fatalf("returns = %+v", r)
-	}
-	var got []string
-	for _, row := range r.Rows {
-		cells := []string{row.Label}
-		for _, c := range row.Cells {
-			cells = append(cells, c.Text)
+	rows := func(r *savingsReturns) string {
+		var got []string
+		for _, row := range r.Rows {
+			cells := []string{row.Label}
+			for _, c := range row.Cells {
+				cells = append(cells, c.Text)
+			}
+			got = append(got, strings.Join(cells, " "))
 		}
-		got = append(got, strings.Join(cells, " "))
+		return strings.Join(got, "|")
 	}
-	// Growth: 105000 - 100000 - 1000 = 4000 to March; 110000 - 105000 - 2000 = 3000 to April.
-	want := []string{"Dividends +£20.00 +£30.00", "Growth +£30.00 +£70.00", "Returns +£50.00 +£100.00"}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Errorf("rows = %q, want %q", got, want)
+	isa := b.Account("isa")
+	// Growth: 105000 - 100000 - 1000 = 4000 on 1 Mar; 110000 - 105000 - 2000 = 3000 on 1 Apr.
+	for _, c := range []struct{ from, to, rows, note string }{
+		{"", "", "Dividends +£35.00|Growth +£70.00|Returns +£105.00", ""},
+		{"2026-03-05", "2026-11-30", "Dividends +£25.00|Growth +£30.00|Returns +£55.00",
+			"Growth is measured from the balance on 1 Mar 2026, before the period starts."},
+		{"2026-01-01", "2026-03-01", "Dividends +£10.00|Growth +£40.00|Returns +£50.00", ""},
+		{"2026-04-05", "2026-11-30", "Dividends +£5.00|Growth £0.00|Returns +£5.00",
+			"No balance was recorded in this period, so there's no growth to show."},
+	} {
+		r := returnsOf(isa, "GBP", c.from, c.to, "Period")
+		if r == nil || r.Period != "Period" || rows(r) != c.rows || r.Note != c.note {
+			t.Errorf("%s..%s: %+v, rows %q", c.from, c.to, r, rows(r))
+		}
 	}
-	if r.PendingSince != "1 Apr 2026" || len(r.Pending) != 1 || r.Pending[0].Text != "+£5.00" {
-		t.Errorf("pending = %s %+v", r.PendingSince, r.Pending)
+	if r := returnsOf(isa, "GBP", "2026-05-01", "2026-11-30", "Period"); r != nil {
+		t.Errorf("nothing earned or recorded, yet %+v", r)
 	}
-
-	// Nothing but growth: one row, one column, as before.
-	c := returnsOf(b.Account("cash"), "GBP")
-	if c == nil || len(c.Rows) != 1 || c.Rows[0].Label != "Returns" || c.Rows[0].Cells[0].Text != "+£10.00" || len(c.Pending) != 0 {
+	// Nothing but growth: one row.
+	if c := returnsOf(b.Account("cash"), "GBP", "", "", "All time"); c == nil || rows(c) != "Returns +£10.00" {
 		t.Errorf("cash returns = %+v", c)
+	}
+	// The period tables widgets use agree.
+	var growth int64
+	for _, p := range isa.Periods("month", "2026-03-05", "2026-11-30", b.Today) {
+		if p.Start >= "2026-03-05" {
+			growth += p.Growth
+		}
+	}
+	if growth != 3000 {
+		t.Errorf("account_periods growth from April = %d", growth)
 	}
 }

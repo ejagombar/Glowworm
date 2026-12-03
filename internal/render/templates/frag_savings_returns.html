@@ -1,14 +1,12 @@
-{{/* A savings account's returns (server/savings_returns.go): the Savings
-     card shows it, and the page swaps in a fresh copy from
-     /api/v1/savings/status after a balance changes. */}}
+{{/* A savings account's returns in the selected period
+     (server/savings_returns.go): the account's page shows it, and swaps in a
+     fresh copy from /api/v1/savings/status after a balance changes. */}}
 {{define "savings-returns"}}{{if .Rows}}
 <table class="savings-returns-table">
-  {{if eq (len .Heads) 1}}<caption>Since {{(index .Heads 0).Since}}</caption>{{else}}
-  <caption>{{range $i, $h := .Heads}}{{if $i}} · {{end}}{{$h.Label}} since {{$h.Since}}{{end}}</caption>
-  <thead><tr><td></td>{{range .Heads}}<th scope="col">{{.Label}}</th>{{end}}</tr></thead>{{end}}
+  <caption>{{.Period}}</caption>
   <tbody>{{range .Rows}}
     <tr{{if .Total}} class="total"{{end}}><th scope="row"{{if .Title}} title="{{.Title}}"{{end}}>{{.Label}}</th>{{range .Cells}}<td class="num {{.Class}}">{{.Text}}</td>{{end}}</tr>{{end}}
   </tbody>
 </table>{{end}}
-{{if .Pending}}<p class="savings-returns-pending muted">Since {{.PendingSince}}:{{range $i, $p := .Pending}}{{if $i}} ·{{end}} {{$p.Label}} <span class="num {{$p.Class}}">{{$p.Text}}</span>{{end}}<span class="savings-returns-note">, counted with the next update’s growth</span></p>{{end}}
+{{with .Note}}<p class="savings-returns-pending muted">{{.}}</p>{{end}}
 {{end}}

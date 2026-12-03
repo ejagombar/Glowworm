@@ -16,7 +16,7 @@
       </div>
       {{if or .ReturnsLine .HoldingsLine}}
       <div class="savings-card-summary">
-        {{with .ReturnsLine}}<span>Returns <span class="num {{.Class}}">{{.Text}}</span> <span class="muted">since {{.Since}}</span></span>{{end}}
+        {{with .ReturnsLine}}<span>Returns <span class="num {{.Class}}">{{.Text}}</span> <span class="muted">· {{.Period}}</span></span>{{end}}
         {{with .HoldingsLine}}<span class="muted">{{.}}</span>{{end}}
       </div>
       {{end}}

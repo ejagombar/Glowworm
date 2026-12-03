@@ -105,10 +105,12 @@ func validPeriod(p string) bool {
 	return ok && p != periods.ThisMonthPreset
 }
 
-func (a *App) base(w http.ResponseWriter, r *http.Request, view, title string) (*viewBase, error) {
-	s := a.Settings.Get()
-	period, from, to := a.selectedPeriod(w, r)
-	from, to, label := periods.Resolve(period, from, to, a.Clock.TodayTime())
+// resolvedPeriod is the selected period (see selectedPeriod), its first
+// and last days ("" for an open end) and its name as the date range button
+// shows it.
+func (a *App) resolvedPeriod(w http.ResponseWriter, r *http.Request) (period, from, to, label string) {
+	period, from, to = a.selectedPeriod(w, r)
+	from, to, label = periods.Resolve(period, from, to, a.Clock.TodayTime())
 	if label == "" {
 		label = periods.Labels[periods.All]
 	}
@@ -117,6 +119,12 @@ func (a *App) base(w http.ResponseWriter, r *http.Request, view, title string) (
 	if period == periods.Custom && from != "" && to != "" {
 		label = shortDate(from) + " – " + shortDate(to)
 	}
+	return period, from, to, label
+}
+
+func (a *App) base(w http.ResponseWriter, r *http.Request, view, title string) (*viewBase, error) {
+	s := a.Settings.Get()
+	period, from, to, label := a.resolvedPeriod(w, r)
 	privacy := s.PrivacyDefault
 	if c, err := r.Cookie(privacyCookie); err == nil {
 		privacy = c.Value == "1"
@@ -697,7 +705,7 @@ type savingsCard struct {
 // returnsSummary is a savings card's latest returns, e.g. "+£45.00 since
 // 1 Mar 2026".
 type returnsSummary struct {
-	Text, Class, Since string
+	Text, Class, Period string
 }
 
 // handleSavings lists the savings accounts, largest balance first, with what
@@ -723,7 +731,7 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 		sc := &savingsCard{accountCard: c, Card: c}
 		if acc := book.Account(c.ID); acc != nil {
 			a.fillStatus(sc, book, acc)
-			sc.ReturnsLine = summariseReturns(returnsOf(acc, base.Currency))
+			sc.ReturnsLine = summariseReturns(returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel))
 			sc.HoldingsLine = holdingsOf(book, acc, base.Currency).Line()
 		}
 		saving = append(saving, sc)
@@ -743,14 +751,14 @@ func (a *App) fillStatus(sc *savingsCard, book *ledger.Book, acc *ledger.Account
 }
 
 func summariseReturns(r *savingsReturns) *returnsSummary {
-	if r == nil || len(r.Rows) == 0 || len(r.Heads) == 0 {
+	if r == nil || len(r.Rows) == 0 {
 		return nil
 	}
 	cells := r.Rows[len(r.Rows)-1].Cells
 	if len(cells) == 0 {
 		return nil
 	}
-	return &returnsSummary{Text: cells[0].Text, Class: cells[0].Class, Since: r.Heads[0].Since}
+	return &returnsSummary{Text: cells[0].Text, Class: cells[0].Class, Period: r.Period}
 }
 
 // savingsAccount is a savings account's card on its own page, or nil (and
@@ -803,7 +811,7 @@ func (a *App) handleSavingsAccount(w http.ResponseWriter, r *http.Request) error
 	})
 	sc.Vals = vals
 	sc.Diffs = valuationDiffs(acc, vals, sc.Type, base.Currency)
-	sc.Returns = returnsOf(acc, base.Currency)
+	sc.Returns = returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel)
 	sc.Holdings = holdingsOf(book, acc, base.Currency)
 	return a.Render.Render(w, "savings_account", struct {
 		*viewBase

@@ -395,6 +395,19 @@ func (a *Account) FlowsAfter(date string) Flows {
 	return f
 }
 
+// Between sums the account's counted transactions and the growth its
+// recorded balances show on the days from..to ("" for an open end). Growth
+// falls on the day a balance is recorded, as in Periods.
+func (a *Account) Between(from, to string) (f Flows, growth int64) {
+	for _, d := range a.Days() {
+		if (from == "" || d.Date >= from) && (to == "" || d.Date <= to) {
+			f.Add(d.Flows)
+			growth += d.Growth
+		}
+	}
+	return f, growth
+}
+
 // CheckOn is the latest check on or before date.
 func (a *Account) CheckOn(date string) (Check, bool) {
 	cs := a.Checks()

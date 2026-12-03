@@ -37,6 +37,7 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 		ReturnsHTML  template.HTML `json:"returns_html"`
 		HoldingsHTML template.HTML `json:"holdings_html"`
 	}
+	_, from, to, label := a.resolvedPeriod(w, r)
 	accounts := map[string]status{}
 	due := 0
 	for _, st := range b.Statuses() {
@@ -44,7 +45,7 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		s := status{Due: st.Due, Text: balanceAge(st)}
-		if ret := returnsOf(st.Account, a.Settings.Get().Currency); ret != nil {
+		if ret := returnsOf(st.Account, a.Settings.Get().Currency, from, to, label); ret != nil {
 			if s.ReturnsHTML, err = a.Render.FragmentHTML("savings-returns", ret); err != nil {
 				return err
 			}

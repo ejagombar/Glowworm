@@ -80,22 +80,17 @@ func returnsTitle(c ledger.Check, currency, since string) string {
 	return title + ": " + strings.Join(parts, ", ")
 }
 
-// savingsReturns is what a savings account has made beyond the money
-// moved in and out, as the Savings card's table shows it: at its latest
-// update and in all (columns), split into dividends, interest, fees and
-// growth when its transactions say any of those (rows). Pending is what
-// its transactions have earned since the latest update, which counts
-// towards the next.
+// savingsReturns is what a savings account made in the selected period
+// beyond the money moved in and out, as its page's table shows it: split
+// into dividends, interest, fees and growth when its transactions say any
+// of the first three. Dividends, interest and fees count on the day
+// they're paid; growth on the day a balance is recorded, so it's measured
+// from the balance before, which may be before the period starts (Note
+// says so).
 type savingsReturns struct {
-	Heads        []returnsHead `json:"heads,omitempty"`
-	Rows         []returnsRow  `json:"rows,omitempty"`
-	PendingSince string        `json:"pending_since,omitempty"`
-	Pending      []returnsCell `json:"pending,omitempty"`
-}
-
-type returnsHead struct {
-	Label string `json:"label"`
-	Since string `json:"since"`
+	Period string       `json:"period"`
+	Rows   []returnsRow `json:"rows,omitempty"`
+	Note   string       `json:"note,omitempty"`
 }
 
 type returnsRow struct {
@@ -106,60 +101,38 @@ type returnsRow struct {
 }
 
 type returnsCell struct {
-	Label string `json:"label,omitempty"` // in Pending only
 	Text  string `json:"text"`
 	Class string `json:"class"`
 }
 
-// returnsSpan is the checks a column adds up.
+// returnsSpan is what a column adds up.
 type returnsSpan struct {
 	flows  ledger.Flows
 	growth int64
 }
 
-func returnsOf(acc *ledger.Account, currency string) *savingsReturns {
+// returnsOf is acc's returns from..to ("" for an open end), period being
+// how the period's named; nil when nothing was earned or recorded in it.
+func returnsOf(acc *ledger.Account, currency, from, to, period string) *savingsReturns {
 	if acc == nil {
 		return nil
 	}
-	var checks []ledger.Check
+	flows, growth := acc.Between(from, to)
+	var measured []ledger.Check
 	for _, c := range acc.Checks() {
-		if !c.Start {
-			checks = append(checks, c)
+		if !c.Start && (from == "" || c.Date >= from) && (to == "" || c.Date <= to) {
+			measured = append(measured, c)
 		}
 	}
-	r := &savingsReturns{}
-	since := acc.Start()
-	if n := len(checks); n > 0 {
-		last := checks[n-1]
-		spans := []returnsSpan{{last.Flows, last.Diff}}
-		r.Heads = []returnsHead{{"Latest", shortDate(last.Since)}}
-		if n > 1 {
-			var all returnsSpan
-			for _, c := range checks {
-				all.flows.Add(c.Flows)
-				all.growth += c.Diff
-			}
-			spans = append(spans, all)
-			r.Heads = append(r.Heads, returnsHead{"In all", shortDate(checks[0].Since)})
-		}
-		r.Rows = returnsRows(spans, currency)
-		since = last.Date
-	}
-	if f := acc.FlowsAfter(since); since != "" {
-		for _, p := range []struct {
-			label string
-			v     int64
-		}{{"dividends", f.Dividends}, {"interest", f.Interest}, {"fees", -f.Fees}} {
-			if p.v != 0 {
-				r.Pending = append(r.Pending, returnsCell{Label: p.label, Text: money.FormatSigned(p.v, currency), Class: signClass(p.v)})
-			}
-		}
-		if len(r.Pending) > 0 {
-			r.PendingSince = shortDate(since)
-		}
-	}
-	if len(r.Rows) == 0 && len(r.Pending) == 0 {
+	if len(measured) == 0 && flows.Dividends == 0 && flows.Interest == 0 && flows.Fees == 0 {
 		return nil
+	}
+	r := &savingsReturns{Period: period, Rows: returnsRows([]returnsSpan{{flows, growth}}, currency)}
+	switch {
+	case len(measured) == 0:
+		r.Note = "No balance was recorded in this period, so there's no growth to show."
+	case from != "" && measured[0].Since != "" && measured[0].Since < from:
+		r.Note = "Growth is measured from the balance on " + shortDate(measured[0].Since) + ", before the period starts."
 	}
 	return r
 }
