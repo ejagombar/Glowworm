@@ -3,7 +3,9 @@
      /api/v1/savings/status after a balance changes. */}}
 {{define "savings-returns"}}{{if .Rows}}
 <table class="savings-returns-table">
-  <thead><tr><td></td>{{range .Heads}}<th scope="col">{{.Label}}<span class="muted">since {{.Since}}</span></th>{{end}}</tr></thead>
+  {{if eq (len .Heads) 1}}<caption>Since {{(index .Heads 0).Since}}</caption>{{else}}
+  <caption>{{range $i, $h := .Heads}}{{if $i}} · {{end}}{{$h.Label}} since {{$h.Since}}{{end}}</caption>
+  <thead><tr><td></td>{{range .Heads}}<th scope="col">{{.Label}}</th>{{end}}</tr></thead>{{end}}
   <tbody>{{range .Rows}}
     <tr{{if .Total}} class="total"{{end}}><th scope="row"{{if .Title}} title="{{.Title}}"{{end}}>{{.Label}}</th>{{range .Cells}}<td class="num {{.Class}}">{{.Text}}</td>{{end}}</tr>{{end}}
   </tbody>

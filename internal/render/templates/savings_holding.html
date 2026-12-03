@@ -1,10 +1,12 @@
 {{define "content"}}{{$a := .A}}
 <section class="view active savings-page" id="view-savings">
-  <a class="back-link" href="/savings/{{$a.ID}}"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg>{{$a.Name}}</a>
   <article class="savings-detail" data-holding-page data-account-id="{{$a.ID}}" data-instrument-id="{{.Instrument.ID}}">
-    <div class="savings-detail-head">
-      <h2 class="savings-card-name">{{.Instrument.Name}}</h2>
-      {{if or .Instrument.ISIN .Instrument.Ticker}}<p class="muted holding-ids">{{with .Instrument.Ticker}}{{.}}{{end}}{{if and .Instrument.Ticker .Instrument.ISIN}} · {{end}}{{with .Instrument.ISIN}}{{.}}{{end}}</p>{{end}}
+    <div class="savings-detail-head is-stacked">
+      <a class="icon-btn back-btn" href="/savings/{{$a.ID}}" title="Back to {{$a.Name}}" aria-label="Back to {{$a.Name}}"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg></a>
+      <div class="savings-detail-title">
+        <h2 class="savings-card-name">{{.Instrument.Name}}</h2>
+        <p class="muted holding-ids">{{$a.Name}}{{with .Instrument.Ticker}} · {{.}}{{end}}{{with .Instrument.ISIN}} · {{.}}{{end}}</p>
+      </div>
     </div>
     <dl class="panel holding-stats">
       {{range .Stats}}<div><dt>{{.Label}}</dt><dd class="num{{with .Class}} {{.}}{{end}}">{{.Value}}</dd>{{with .Note}}<dd class="muted holding-stat-note">{{.}}</dd>{{end}}</div>{{end}}

@@ -2527,18 +2527,31 @@ a.savings-link:active { background: var(--surface-2); }
 .savings-card-summary .num { font-family: var(--mono); white-space: nowrap; }
 .savings-card-summary .pos { color: var(--primary); }
 .savings-card-summary .neg { color: var(--danger); }
-.back-link { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 10px -4px; color: var(--primary); text-decoration: none; font-size: 14px; }
-.back-link .icon { width: 18px; height: 18px; }
+.back-btn { flex: none; margin-right: 4px; }
+.back-btn .icon { width: 18px; height: 18px; }
+.savings-detail-title { flex: 1; min-width: 0; }
+.savings-detail-head.is-stacked { align-items: flex-start; }
+.savings-detail-head.is-stacked h2 { line-height: 1.3; padding-top: 2px; }
 .savings-detail { display: flex; flex-direction: column; gap: 12px; max-width: 720px; min-width: 0; }
 .savings-detail-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.savings-detail-head { flex-wrap: wrap; }
 .savings-detail-head h2 { font-size: 20px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .savings-detail .savings-meta { margin-top: -6px; }
 .savings-detail .balance-panel { margin: 0; }
 .savings-section { min-width: 0; }
 .savings-section-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .savings-section .savings-returns { margin: 0; overflow-x: auto; }
-.holding-ids { flex-basis: 100%; margin: 0; font-size: 13px; }
+.savings-section .savings-returns-table { width: 100%; max-width: 460px; font-size: 14px; }
+.savings-section .savings-returns-table th, .savings-section .savings-returns-table td { padding: 5px 0; vertical-align: baseline; }
+.savings-section .savings-returns-table tbody th { font-size: 14px; }
+.savings-section .savings-returns-table thead th { font-size: 12px; }
+.savings-section .savings-returns-table tr.total th, .savings-section .savings-returns-table tr.total td { padding-top: 7px; }
+.savings-section .savings-returns-table th + td, .savings-section .savings-returns-table td + td, .savings-section .savings-returns-table th + th { padding-left: 16px; }
+@media (max-width: 400px) {
+  .savings-section .savings-returns-table, .savings-section .savings-returns-table tbody th { font-size: 13px; }
+}
+.savings-returns-table caption { caption-side: top; text-align: left; font-size: 12px; color: var(--muted); padding-bottom: 4px; }
+.savings-detail .balance-panel { border: 0; background: none; padding: 0; margin: 0; }
+.holding-ids { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 
 /* The investments an account holds. */
 .savings-holdings { font-size: 13px; }
