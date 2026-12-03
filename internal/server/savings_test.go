@@ -126,3 +126,23 @@ func TestSavingsTabCount(t *testing.T) {
 		t.Errorf("count %q with everything up to date", got)
 	}
 }
+
+// The Savings tab lists savings accounts largest first, with no heading
+// over them.
+func TestSavingsLargestFirst(t *testing.T) {
+	a, c := newLockTestApp(t)
+	insertAccount(t, a.DB, "Small", 1000, "2024-01-01")
+	insertAccount(t, a.DB, "Big", 900000, "2024-01-01")
+	insertAccount(t, a.DB, "Middle", 50000, "2024-01-01")
+	if _, err := a.DB.Exec(`UPDATE accounts SET type = 'savings'`); err != nil {
+		t.Fatal(err)
+	}
+	page := c.do("GET", "/savings", "", "").Body.String()
+	big, mid, small := strings.Index(page, `href="/savings/Big"`), strings.Index(page, `href="/savings/Middle"`), strings.Index(page, `href="/savings/Small"`)
+	if big < 0 || mid < 0 || small < 0 || big > mid || mid > small {
+		t.Errorf("order: Big %d, Middle %d, Small %d", big, mid, small)
+	}
+	if strings.Contains(page, "Savings accounts</h2>") {
+		t.Error("Savings still has a heading over the accounts")
+	}
+}

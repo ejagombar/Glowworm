@@ -700,8 +700,8 @@ type returnsSummary struct {
 	Text, Class, Since string
 }
 
-// handleSavings lists the savings accounts with what matters at a glance;
-// each opens its own page (handleSavingsAccount).
+// handleSavings lists the savings accounts, largest balance first, with what
+// matters at a glance; each opens its own page (handleSavingsAccount).
 func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 	base, err := a.base(w, r, "savings", "Savings")
 	if err != nil {
@@ -728,6 +728,8 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 		}
 		saving = append(saving, sc)
 	}
+	// Largest first.
+	sort.SliceStable(saving, func(i, j int) bool { return saving[i].BalanceMinor > saving[j].BalanceMinor })
 	return a.Render.Render(w, "savings", struct {
 		*viewBase
 		Accounts []*savingsCard
