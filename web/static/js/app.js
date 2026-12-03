@@ -746,8 +746,22 @@ function markTabSwitch() {
 }
 // The tab link to follow: Queries goes straight to the conversation last
 // open, which it would otherwise load only to redirect to.
+// The Savings tab goes back to the account or investment last open in it,
+// unless it's tapped from there, which goes to the list.
+const SAVINGS_PAGE_KEY = "glowworm-savings-page";
+try {
+  if (/^\/savings\/./.test(location.pathname)) sessionStorage.setItem(SAVINGS_PAGE_KEY, location.pathname);
+  else if (location.pathname === "/savings") sessionStorage.removeItem(SAVINGS_PAGE_KEY);
+} catch (e) {}
+
 function tabHref(href) {
   const u = new URL(href, location.href);
+  if (u.pathname === "/savings" && !location.pathname.startsWith("/savings")) {
+    try {
+      const page = sessionStorage.getItem(SAVINGS_PAGE_KEY);
+      if (page) u.pathname = page;
+    } catch (e) {}
+  }
   if (u.pathname === "/queries" && !u.searchParams.has("c")) {
     try {
       const conv = sessionStorage.getItem("glowworm-queries-conv");
