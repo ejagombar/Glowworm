@@ -747,10 +747,12 @@ function chartLegendHTML(type, data) {
     + `${esc(s.name || "Series " + (i + 1))}</span>`).join("")}</div>`;
 }
 
-// ---- Line charts zoom along the x axis: Ctrl + scroll or a trackpad pinch
-// on desktop, two fingers on a phone; drag (or scroll sideways) to move along,
-// double-click or "Reset zoom" to go back. The zoom lives only in memory, so
-// a reload or a redraw with different data starts from the full range.
+// ---- Line charts zoom along the x axis: scroll or a trackpad pinch on
+// desktop, two fingers on a phone; Ctrl (or Cmd) + scroll, scrolling
+// sideways or dragging moves along; double-click or "Reset zoom" goes back.
+// Scrolling down over a chart that isn't zoomed scrolls the page, as one
+// finger does on a phone. The zoom lives only in memory, so a reload or a
+// redraw with different data starts from the full range.
 const chartZooms = new WeakMap();
 let chartGesture = null;
 
@@ -803,25 +805,38 @@ function ensureChartZoom() {
   ensureChartZoom.done = true;
   // iOS Safari ignores user-scalable=no; its gesture events still let a pinch be refused.
   ["gesturestart", "gesturechange"].forEach((t) => document.addEventListener(t, (e) => e.preventDefault()));
+  // A trackpad pinch arrives as a wheel event with ctrlKey set, like Ctrl +
+  // scroll; only a Control key that's really down means scrubbing.
+  let ctrlDown = false;
+  document.addEventListener("keydown", (e) => { if (e.key === "Control") ctrlDown = true; });
+  document.addEventListener("keyup", (e) => { if (e.key === "Control") ctrlDown = false; });
+  window.addEventListener("blur", () => { ctrlDown = false; });
   document.addEventListener("wheel", (e) => {
     const host = zoomableChart(e.target);
     if (!host) return;
     const p = chartPlot(host);
     if (!p || p.n < 3) return;
     const span = p.hi - p.lo;
-    if (e.ctrlKey || e.metaKey) {
-      // Ctrl + wheel, and a trackpad pinch, which browsers send as one.
+    const zoomed = chartZooms.has(host);
+    // Lines and pages scroll in other units; count them as pixels.
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? p.width : 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    const scrub = (ctrlDown && e.ctrlKey) || e.metaKey;
+    if (scrub || Math.abs(dx) > Math.abs(dy)) {
+      // Move along: Ctrl + scroll either way, or a sideways scroll.
+      if (!zoomed) return;
       e.preventDefault();
-      const f = Math.min(Math.max((e.clientX - p.left) / p.width, 0), 1);
-      const at = p.lo + f * span;
-      // A mouse notch is ~100, a trackpad pinch step a few: cap so a notch zooms ~25%.
-      const next = span * Math.exp(Math.min(Math.max(e.deltaY, -40), 40) * 0.007);
-      setChartZoom(host, at - f * next, at - f * next + next);
-    } else if (chartZooms.has(host) && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      e.preventDefault();
-      const shift = (e.deltaX / p.width) * span;
+      const shift = ((Math.abs(dx) > Math.abs(dy) ? dx : dy) / p.width) * span;
       setChartZoom(host, p.lo + shift, p.hi + shift);
+      return;
     }
+    if (!dy || (!zoomed && dy > 0)) return; // nothing to zoom out of: let the page scroll
+    e.preventDefault();
+    const f = Math.min(Math.max((e.clientX - p.left) / p.width, 0), 1);
+    const at = p.lo + f * span;
+    // A mouse notch is ~100, a trackpad step a few: cap so a notch zooms ~25%.
+    const next = span * Math.exp(Math.min(Math.max(dy, -40), 40) * 0.007);
+    setChartZoom(host, at - f * next, at - f * next + next);
   }, { passive: false });
 
   const pointers = new Map();

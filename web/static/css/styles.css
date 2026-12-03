@@ -693,13 +693,6 @@ body:not(:has(> #pageEnd)) > .app { display: none; }
   background: var(--surface);
   padding: 13px 15px;
 }
-.stat-icon {
-  position: absolute; top: 12px; right: 12px;
-  width: 26px; height: 26px; border-radius: 3px;
-  background: var(--surface-3); color: var(--text-2);
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.stat-icon .icon { width: 14px; height: 14px; }
 .stat-card.compact { padding: 12px 14px; }
 .stat-card.compact .stat-label { margin-bottom: 5px; }
 .stat-card.compact .stat-value { font-size: 19px; }
