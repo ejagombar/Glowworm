@@ -254,3 +254,49 @@ func TestMigration4ReturnTypeKeepsEverything(t *testing.T) {
 		t.Errorf("deleting a leg no longer cascades to its transfer: %d", n)
 	}
 }
+
+// A v2.0.1 database (schema 1) upgrades to the latest even when it already
+// holds a row whose foreign key points at nothing: the rebuild in 0004
+// only refuses breakage of its own making.
+func TestUpgradeFromFirstReleaseWithOldOrphan(t *testing.T) {
+	path := t.TempDir() + "/old.db"
+	openAt(t, path, 1)
+	raw, err := sql.Open("sqlite", sqliteDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`INSERT INTO accounts (id, name, type, color, currency, created_at, updated_at) VALUES ('cur','Current','debit','#000','GBP','t','t')`,
+		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, category_source, dedupe_hash, created_at, updated_at)
+			VALUES ('t1','cur','2026-06-01','Shop',-999,'GBP','expense','none','h1','t','t')`,
+		`PRAGMA foreign_keys = OFF`,
+		`INSERT INTO import_batches (id, filename, size_bytes, sha256, mime, status, created_at) VALUES ('b1','f.csv',1,'x','csv','awaiting_review','t')`,
+		`INSERT INTO import_staging (id, batch_id, line_no, date, description, amount_minor, currency, duplicate_of, created_at)
+			VALUES ('s1','b1',2,'2026-06-01','Shop',-999,'GBP','gone','t')`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	_ = raw.Close()
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade refused: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	var v int
+	_ = db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&v)
+	var typ, kind string
+	if err := db.QueryRow(`SELECT type, kind FROM transactions WHERE id = 't1'`).Scan(&typ, &kind); err != nil || typ != "expense" || kind != "" {
+		t.Errorf("t1 = %s/%s, %v", typ, kind, err)
+	}
+	all, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != all[len(all)-1].version {
+		t.Errorf("at version %d, latest is %d", v, all[len(all)-1].version)
+	}
+}

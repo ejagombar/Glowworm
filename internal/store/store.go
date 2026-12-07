@@ -179,22 +179,50 @@ func (s *DB) applyWithoutForeignKeys(m mig) error {
 	if err != nil {
 		return err
 	}
-	if err := applyMigration(tx, m); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	rows, err := tx.Query(`PRAGMA foreign_key_check`)
+	// Rows that already broke a foreign key (none should, as they're
+	// enforced) aren't the migration's doing, and mustn't stop the upgrade.
+	before, err := foreignKeyViolations(tx)
 	if err != nil {
 		_ = tx.Rollback()
 		return err
 	}
-	broken := rows.Next()
-	rows.Close()
-	if broken {
+	if err := applyMigration(tx, m); err != nil {
 		_ = tx.Rollback()
-		return fmt.Errorf("store: migration %04d_%s would break foreign keys", m.version, m.name)
+		return err
+	}
+	after, err := foreignKeyViolations(tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	for v := range after {
+		if !before[v] {
+			_ = tx.Rollback()
+			return fmt.Errorf("store: migration %04d_%s would break foreign keys (%s)", m.version, m.name, v)
+		}
 	}
 	return tx.Commit()
+}
+
+// foreignKeyViolations are the rows whose foreign keys point at nothing,
+// as "table rowid → parent".
+func foreignKeyViolations(tx *sql.Tx) (map[string]bool, error) {
+	rows, err := tx.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var table, parent string
+		var rowid sql.NullInt64
+		var fkid int
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return nil, err
+		}
+		out[fmt.Sprintf("%s %d → %s", table, rowid.Int64, parent)] = true
+	}
+	return out, rows.Err()
 }
 
 func (s *DB) appliedMigrations() (map[int]bool, error) {
