@@ -37,7 +37,7 @@ func TestHoldings(t *testing.T) {
 			('p1','fund','2026-03-10','6.00','GBP','manual','` + ts + `'),
 			('p2','fund','2026-03-01','1.00','USD','manual','` + ts + `')`,
 		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, instrument_id, dedupe_hash, created_at, updated_at) VALUES
-			('t1','isa','2026-03-15','World Fund',150,'GBP','income','dividend','fund','h1','` + ts + `','` + ts + `')`,
+			('t1','isa','2026-03-15','World Fund',150,'GBP','return','dividend','fund','h1','` + ts + `','` + ts + `')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)

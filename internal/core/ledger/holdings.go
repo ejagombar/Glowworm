@@ -166,7 +166,7 @@ func (b *Book) loadHoldings(ctx context.Context, q Querier) error {
 	}
 
 	rows, err = q.QueryContext(ctx, `SELECT account_id, instrument_id, date, amount_minor FROM transactions
-		WHERE deleted_at IS NULL AND instrument_id IS NOT NULL AND type = 'income' AND kind = 'dividend'
+		WHERE deleted_at IS NULL AND instrument_id IS NOT NULL AND kind = 'dividend' AND type IN ('return', 'income')
 		ORDER BY date`)
 	if err != nil {
 		return err

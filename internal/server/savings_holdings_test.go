@@ -26,7 +26,7 @@ func TestHoldingsOf(t *testing.T) {
 			('h1','isa','i1','2026-02-01','buy',1000000000,-50000,'','import','` + ts + `','` + ts + `'),
 			('h2','isa','i2','2026-02-01','holding',250000000,NULL,'','manual','` + ts + `','` + ts + `')`,
 		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, instrument_id, dedupe_hash, created_at, updated_at) VALUES
-			('t1','isa','2026-03-10','Alpha',1234,'GBP','income','dividend','i1','h1','` + ts + `','` + ts + `')`,
+			('t1','isa','2026-03-10','Alpha',1234,'GBP','return','dividend','i1','h1','` + ts + `','` + ts + `')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
