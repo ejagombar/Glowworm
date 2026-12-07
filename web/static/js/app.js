@@ -4281,6 +4281,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const cats = window.__CAT_OPTIONS__ || [];
       const accounts = window.__ACCOUNT_OPTIONS__ || [];
       const internalCat = cats.find((c) => c.internal);
+      // A dividend into a savings account can be linked to the investment that paid it.
+      const linkable = t.kind === "dividend" && (accounts.find((a) => a.id === t.account_id) || {}).type === "savings";
       // The transfer link only applies to a transfer: one already linked, or
       // one in the Internal transfer category.
       const isTransfer = () => linked || (!!internalCat && document.getElementById("txeCategory").value === internalCat.id);
@@ -4302,6 +4304,10 @@ document.addEventListener("DOMContentLoaded", () => {
               ${isReturn ? `<option value="" selected>${esc(returnLabel(t))}</option>` : linked ? `<option selected>Internal transfer</option>` : `<option value="">Select category…</option>` + cats.map((c) => `<option value="${esc(c.id)}"${t.category && t.category.id === c.id ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
             </select>
           </label>
+          ${linkable ? `<label class="tx-field">Investment
+            <input class="field" type="text" id="txeInvestment" list="txeInvestments" placeholder="Not linked" autocomplete="off" />
+            <datalist id="txeInvestments"></datalist>
+          </label>` : ""}
           <div class="tx-field tx-link-field" id="txeTransferField" hidden>
             <span>Transfer link${linked ? "" : ` <span class="tx-link-hint">the other side of this transfer, in another account</span>`}</span>
             ${linked
@@ -4398,9 +4404,32 @@ document.addEventListener("DOMContentLoaded", () => {
       syncTransferField();
       catSel.addEventListener("change", syncTransferField);
       document.getElementById("txeCancel").addEventListener("click", closeEditor);
-      const editorState = () => ["txeDate", "txeAccount", "txeDescription", "txeCategory", "txeCounterpart", "txeAmount"]
+      const fieldsState = () => ["txeDate", "txeAccount", "txeDescription", "txeCategory", "txeCounterpart", "txeAmount"]
         .map((x) => document.getElementById(x)?.value ?? "").join("\u0000");
-      const initialState = editorState();
+      const investmentInput = document.getElementById("txeInvestment");
+      let initialInvestment = "";
+      const editorState = () => fieldsState() + "\u0000" + (investmentInput ? investmentInput.value.trim() : "");
+      let initialState = editorState();
+      const initialFields = fieldsState();
+      if (investmentInput) {
+        fetch("/api/v1/instruments").then((r) => jsonOk(r)).then((b) => {
+          const items = b.items || [];
+          document.getElementById("txeInvestments").innerHTML = items.map((i) => `<option value="${esc(i.name)}"></option>`).join("");
+          const cur = items.find((i) => i.id === t.instrument_id);
+          if (cur && !investmentInput.value) investmentInput.value = cur.name;
+          initialInvestment = cur ? cur.name : "";
+          initialState = fieldsState() + "\u0000" + initialInvestment;
+        }).catch(() => {});
+      }
+      // Linking to an investment is saved on its own, after the other fields.
+      const saveInvestment = () => {
+        if (!investmentInput || investmentInput.value.trim() === initialInvestment) return Promise.resolve();
+        return fetch(`/api/v1/transactions/${id}/investment`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+          body: JSON.stringify({ name: investmentInput.value.trim() }),
+        }).then(async (r) => { if (!r.ok) throw new Error(await apiErrorText(r, "Could not link that")); });
+      };
       editorSave = () => {
         if (editorState() === initialState) return false;
         document.getElementById("txeSave").click();
@@ -4426,6 +4455,10 @@ document.addEventListener("DOMContentLoaded", () => {
           });
           return;
         }
+        if (fieldsState() === initialFields) {
+          saveInvestment().then(() => { toast("Transaction updated"); location.reload(); }).catch((err) => toast(err.message));
+          return;
+        }
         const body = {
           date, description,
           account_id: linked ? undefined : document.getElementById("txeAccount").value,
@@ -4440,9 +4473,10 @@ document.addEventListener("DOMContentLoaded", () => {
           body: JSON.stringify(body),
         }).then(async (r) => {
           if (!r.ok) { toast(await apiErrorText(r, "Could not save")); return; }
+          await saveInvestment();
           toast("Transaction updated");
           location.reload();
-        }).catch(() => toast("Could not save"));
+        }).catch((err) => toast(err.message || "Could not save"));
       });
       const unlink = document.getElementById("txeUnlink");
       if (unlink) {
@@ -5036,6 +5070,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const R = {
       batchID: body.batch.id, batch: body.batch, aiAvailable: !!body.ai_available,
       groups: [], byKey: new Map(), dups: [], trades: [], returns: [], running: false, finished: false, aiFailed: false,
+      investments: body.investments || [],
     };
     (body.rows || []).forEach((row) => {
       if (row.duplicate_of) { R.dups.push(row); return; }
@@ -5187,10 +5222,14 @@ document.addEventListener("DOMContentLoaded", () => {
         <td class="cell-sub cell-date">${dateHTML(row.date)}</td>
         <td>${esc(row.kind === "buy" ? "Bought" : "Sold")} ${esc(row.units || "")} ${esc(row.description)}</td>
         <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>`).join("");
+    // A dividend into a savings account is linked to the investment that
+    // paid it: the match is filled in, and can be changed or cleared.
     const returnRows = R.returns.map((row) => `<tr>
         <td class="cell-sub cell-date">${dateHTML(row.date)}</td>
         <td>${esc(row.description)} <span class="cell-sub">· ${esc(RETURN_KINDS[row.kind])}</span></td>
-        <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>`).join("");
+        <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>
+        ${row.linkable ? `<tr class="review-investment-row"><td colspan="3"><input class="field review-investment" list="reviewInvestments"
+          data-investment-row="${esc(row.id)}" value="${esc(row.investment || "")}" placeholder="Investment" aria-label="Investment that paid it" autocomplete="off" /></td></tr>` : ""}`).join("");
     const title = nRows || !R.trades.length ? `Import ${plural(nRows, "transaction")} into` : `Import ${plural(R.trades.length, "trade")} into`;
     openFlow(`
       <div class="panel import-review" id="importReview">
@@ -5218,12 +5257,13 @@ document.addEventListener("DOMContentLoaded", () => {
             <span><strong>${plural(R.dups.length, "duplicate")} already in this account, not imported</strong></span>
             <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
           <div style="overflow-x:auto"><table class="tx-table"><tbody>${dupRows}</tbody></table></div></details>` : ""}
-        ${R.returns.length ? `<details class="review-dups review-trades">
+        ${R.returns.length ? `<details class="review-dups review-trades"${R.returns.some((r) => r.linkable) ? " open" : ""}>
           <summary><svg class="icon"><use href="#i-savings"/></svg>
             <span><strong>${returnsSummary(R.returns)}</strong>
               <span class="review-dups-sub">Imported as returns on the account. They take no category.</span></span>
             <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
-          <div style="overflow-x:auto"><table class="tx-table"><tbody>${returnRows}</tbody></table></div></details>` : ""}
+          <div style="overflow-x:auto"><table class="tx-table"><tbody>${returnRows}</tbody></table></div>
+          <datalist id="reviewInvestments">${R.investments.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist></details>` : ""}
         ${R.trades.length ? `<details class="review-dups review-trades">
           <summary><svg class="icon"><use href="#i-savings"/></svg>
             <span><strong>${R.trades.length === 1 ? "1 buy or sell" : `${R.trades.length} buys and sells`}${nRows ? ", also imported" : ""}</strong>
@@ -5294,6 +5334,28 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     R.el.root.addEventListener("change", (e) => {
+      const inv = e.target.closest("[data-investment-row]");
+      if (inv) {
+        // The batch's other dividends with the same description follow.
+        const row = R.returns.find((r) => r.id === inv.dataset.investmentRow);
+        const name = inv.value.trim();
+        const same = R.returns.filter((r) => r.linkable && row && r.description.toLowerCase() === row.description.toLowerCase());
+        const before = same.map((r) => r.investment || "");
+        same.forEach((r) => {
+          r.investment = name;
+          const el = R.el.root.querySelector(`[data-investment-row="${CSS.escape(r.id)}"]`);
+          if (el) el.value = name;
+        });
+        patchReview(R, { set_investment: { row_ids: [inv.dataset.investmentRow], name } }).catch((err) => {
+          same.forEach((r, i) => {
+            r.investment = before[i];
+            const el = R.el.root.querySelector(`[data-investment-row="${CSS.escape(r.id)}"]`);
+            if (el) el.value = before[i];
+          });
+          toast(`Couldn't save: ${err.message}`);
+        });
+        return;
+      }
       const sel = e.target.closest("[data-cat]");
       if (!sel) return;
       const g = R.byId.get(sel.closest(".review-group").dataset.group);

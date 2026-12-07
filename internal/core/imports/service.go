@@ -543,6 +543,70 @@ type stagedHolding struct {
 	holdings.Ident
 	Quantity int64  `json:"quantity,omitempty"`
 	Price    string `json:"price,omitempty"`
+	// Investment is the investment a dividend was linked to at review, by
+	// name; "" for none, nil when left to MatchDividend.
+	Investment *string `json:"investment,omitempty"`
+}
+
+// dividendLink is the investment a staged dividend is linked to when the
+// import's confirmed: the one chosen at review, or the match; when
+// nothing matches, a new one only if the statement gave its ISIN or
+// ticker, as a description alone isn't enough to go on.
+func dividendLink(tx *sql.Tx, accountID string, sh stagedHolding, desc string) (*string, error) {
+	if sh.Investment != nil {
+		if strings.TrimSpace(*sh.Investment) == "" {
+			return nil, nil
+		}
+		id, ok, err := holdings.FindOrCreate(tx, holdings.Ident{Name: *sh.Investment})
+		if err != nil || !ok {
+			return nil, err
+		}
+		return &id, nil
+	}
+	id, ok, err := holdings.MatchDividend(tx, accountID, sh.Ident, desc)
+	if err != nil {
+		return nil, err
+	}
+	if !ok && (sh.ISIN != "" || sh.Ticker != "") {
+		id, ok, err = holdings.FindOrCreate(tx, sh.Ident)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !ok {
+		return nil, nil
+	}
+	return &id, nil
+}
+
+// proposedInvestment is what the review shows a staged dividend will be
+// linked to (see dividendLink), by name; "" for nothing.
+func proposedInvestment(q holdings.Querier, accountID string, sh stagedHolding, desc string) (string, error) {
+	if sh.Investment != nil {
+		return strings.TrimSpace(*sh.Investment), nil
+	}
+	id, ok, err := holdings.MatchDividend(q, accountID, sh.Ident, desc)
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		var name string
+		err := q.QueryRow(`SELECT name FROM instruments WHERE id = ?`, id).Scan(&name)
+		return name, err
+	}
+	if sh.ISIN != "" || sh.Ticker != "" {
+		return firstNonEmptyStr(sh.Name, sh.Ticker, sh.ISIN), nil
+	}
+	return "", nil
+}
+
+func firstNonEmptyStr(ss ...string) string {
+	for _, s := range ss {
+		if s = strings.TrimSpace(s); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func stagedHoldingOf(r importer.Row) string {
@@ -847,9 +911,16 @@ type StagedRow struct {
 	Kind                  string   `json:"kind,omitempty"`
 	// A trade's units, as the review shows them.
 	Units string `json:"units,omitempty"`
+	// Linkable is set on a dividend going into a savings account, which
+	// links it to Investment (a name, "" for none) when it's imported.
+	Linkable   bool   `json:"linkable,omitempty"`
+	Investment string `json:"investment,omitempty"`
 }
 
 func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsReview, duplicates int, err error) {
+	var accountID, accountType string
+	_ = s.DB.QueryRow(`SELECT COALESCE(b.account_id, ''), COALESCE(a.type, '') FROM import_batches b
+		LEFT JOIN accounts a ON a.id = b.account_id WHERE b.id = ?`, batchID).Scan(&accountID, &accountType)
 	brows, e := s.DB.Query(`SELECT st.id, st.line_no, st.date, st.description, st.destination_text, st.amount_minor, st.currency,
 		st.proposed_category_id, COALESCE(c.name,''), st.category_source, st.category_confidence, st.needs_review, st.duplicate_of,
 		st.suggested_category_id, COALESCE(sc.name,''), st.suggested_confidence,
@@ -877,6 +948,14 @@ func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsRev
 			var h stagedHolding
 			if json.Unmarshal([]byte(holding), &h) == nil {
 				r.Units = importer.FormatQuantity(h.Quantity)
+			}
+		}
+		if r.Kind == importer.KindDividend && accountType == core.AccountSavings {
+			var h stagedHolding
+			_ = json.Unmarshal([]byte(holding), &h)
+			r.Linkable = true
+			if r.Investment, e = proposedInvestment(s.DB, accountID, h, r.Description); e != nil {
+				return nil, 0, 0, 0, e
 			}
 		}
 		r.Type = typeFor(r.AmountMinor)
@@ -918,6 +997,13 @@ type ReviewPatch struct {
 		RowIDs     []string `json:"row_ids"`
 		CategoryID string   `json:"category_id"`
 	} `json:"set_category,omitempty"`
+	// SetInvestment links dividends to an investment by name ("" for
+	// none): the rows given and the batch's other dividends with the same
+	// description.
+	SetInvestment *struct {
+		RowIDs []string `json:"row_ids"`
+		Name   string   `json:"name"`
+	} `json:"set_investment,omitempty"`
 	AcceptSuggestions bool     `json:"accept_suggestions,omitempty"`
 	AcceptConfident   bool     `json:"accept_confident"`
 	ForceImport       []string `json:"force_import,omitempty"`
@@ -933,6 +1019,11 @@ func (s *Service) ApplyReview(batchID string, p ReviewPatch) error {
 				}
 			}
 			if err := syncForcedRows(tx, batchID, p.ForceImport); err != nil {
+				return err
+			}
+		}
+		if p.SetInvestment != nil {
+			if err := setInvestment(tx, batchID, p.SetInvestment.RowIDs, strings.TrimSpace(p.SetInvestment.Name)); err != nil {
 				return err
 			}
 		}
@@ -1174,12 +1265,8 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 				t.CategorySource = core.CategorySourceNone
 			}
 			if r.kind == importer.KindDividend && accountType == core.AccountSavings {
-				instID, ok, err := holdings.FindOrCreate(tx, sh.Ident)
-				if err != nil {
+				if t.InstrumentID, err = dividendLink(tx, accountID, sh, r.desc); err != nil {
 					return err
-				}
-				if ok {
-					t.InstrumentID = &instID
 				}
 			}
 			if err := s.Txs.Create(tx, t); err != nil {
@@ -1624,4 +1711,41 @@ func (s *Service) MoveToAccount(batchID, accountID string) (*Batch, error) {
 		return nil, err
 	}
 	return s.Get(batchID)
+}
+
+// setInvestment records the investment chosen at review for the dividends
+// rowIDs and the batch's others with the same description.
+func setInvestment(tx *sql.Tx, batchID string, rowIDs []string, name string) error {
+	for _, id := range rowIDs {
+		rows, err := tx.Query(`SELECT o.id, o.holding FROM import_staging st
+			JOIN import_staging o ON o.batch_id = st.batch_id AND o.kind = 'dividend' AND o.description = st.description COLLATE NOCASE
+			WHERE st.id = ? AND st.batch_id = ?`, id, batchID)
+		if err != nil {
+			return err
+		}
+		type staged struct{ id, holding string }
+		var all []staged
+		for rows.Next() {
+			var r staged
+			if err := rows.Scan(&r.id, &r.holding); err != nil {
+				rows.Close()
+				return err
+			}
+			all = append(all, r)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, r := range all {
+			var h stagedHolding
+			_ = json.Unmarshal([]byte(r.holding), &h)
+			h.Investment = &name
+			b, _ := json.Marshal(h)
+			if _, err := tx.Exec(`UPDATE import_staging SET holding = ? WHERE id = ?`, string(b), r.id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

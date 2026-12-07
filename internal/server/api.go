@@ -217,6 +217,8 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/imports/{id}", j(a.apiImportEdit))
 
 	mux.HandleFunc("POST /api/v1/transactions/{id}/link", j(a.apiTransferLink))
+	mux.HandleFunc("PUT /api/v1/transactions/{id}/investment", j(a.apiDividendLink))
+	mux.HandleFunc("GET /api/v1/instruments", j(a.apiInstruments))
 	mux.HandleFunc("POST /api/v1/transactions/{id}/unlink", j(a.apiTransferUnlink))
 	mux.HandleFunc("GET /api/v1/transactions/{id}/transfer-suggestions", j(a.apiTransferSuggestions))
 	mux.HandleFunc("POST /api/v1/transfers/detect", j(a.apiTransferDetect))
@@ -744,6 +746,7 @@ func (a *App) apiImportReview(w http.ResponseWriter, r *http.Request) error {
 		"batch": batch, "rows": rows,
 		"confident": confident, "needs_review": needsReview, "duplicates": duplicates,
 		"ai_available": a.Imports.AIAvailable(),
+		"investments":  a.instrumentNames(),
 	})
 	return nil
 }

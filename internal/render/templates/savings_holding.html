@@ -43,6 +43,20 @@
       <p class="muted">None left. Record a holding from the account's page.</p>
       {{end}}
     </section>
+    {{if .Dividends}}
+    <section class="panel savings-section">
+      <h3 class="savings-section-title">Dividends</h3>
+      <ul class="holding-events">{{range .Dividends}}
+        <li>
+          <div class="holding-event-main">
+            <span class="holding-event-label">{{.Label}}</span>
+            <span class="muted holding-event-sub">{{dayMonthYear .Date}}</span>
+          </div>
+          <span class="num holding-event-amount pos">{{.Amount}}</span>
+        </li>{{end}}
+      </ul>
+    </section>
+    {{end}}
   </article>
 </section>
 {{end}}

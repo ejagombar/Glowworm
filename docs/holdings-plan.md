@@ -156,6 +156,14 @@ currency and SEDOL can be added when something needs them.
   day: worth over units); each investment's page
   (`/savings/{id}/holdings/{instrument}`) has its figures, a form to set a
   price (per unit, or a worth divided by the units held that day), and its buys, sells and recorded holdings.
+- Dividends are linked to the investment that paid them, whatever the
+  import's format: by ISIN, ticker, an earlier linked dividend with the
+  same description, the investment's name, or an abbreviation of it that
+  fits only one (`holdings.MatchDividend`). The import review shows the
+  match for each dividend in a savings account and takes another name, or
+  none; a description alone never makes a new investment. A dividend can
+  be linked by hand in the transaction editor (undoable), which later
+  imports learn from. An investment's page lists its dividends.
 - Editing a single buy, sell or recorded holding (a buy can become a sell;
   an imported trade keeps its dedupe hash) and deleting one. All of
   recording, pricing, editing and deleting are undoable from History.

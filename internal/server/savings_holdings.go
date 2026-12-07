@@ -178,6 +178,8 @@ type holdingPage struct {
 	Symbol     string
 	Stats      []holdingStat
 	Events     []holdingEventRow
+	// Dividends are the dividends linked to it, paid into this account.
+	Dividends []holdingEventRow
 }
 
 type holdingStat struct {
@@ -251,6 +253,24 @@ func (a *App) handleSavingsHolding(w http.ResponseWriter, r *http.Request) error
 		}
 		p.Events = append(p.Events, row)
 	}
+	divs, err := a.DB.Query(`SELECT date, description, amount_minor FROM transactions
+		WHERE account_id = ? AND instrument_id = ? AND kind = 'dividend' AND deleted_at IS NULL ORDER BY date DESC`, acc.ID, in.ID)
+	if err != nil {
+		return err
+	}
+	defer divs.Close()
+	for divs.Next() {
+		var row holdingEventRow
+		var amount int64
+		if err := divs.Scan(&row.Date, &row.Label, &amount); err != nil {
+			return err
+		}
+		row.Amount = money.Format(amount, cc)
+		p.Dividends = append(p.Dividends, row)
+	}
+	if err := divs.Err(); err != nil {
+		return err
+	}
 	return a.Render.Render(w, "savings_holding", struct {
 		*viewBase
 		*holdingPage
@@ -292,4 +312,56 @@ func plainAmount(minor int64, cc string) string {
 	}
 	r := new(big.Rat).SetFrac(big.NewInt(minor), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(e)), nil))
 	return r.FloatString(e)
+}
+
+// apiDividendLink links a dividend to an investment by name, or unlinks it
+// with a blank name.
+func (a *App) apiDividendLink(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		return err
+	}
+	if err := a.Holdings.LinkDividend(r.PathValue("id"), in.Name); err != nil {
+		return err
+	}
+	writeJSON(w, map[string]any{"ok": true})
+	return nil
+}
+
+type instrumentItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (a *App) instruments() []instrumentItem {
+	out := []instrumentItem{}
+	rows, err := a.DB.Query(`SELECT id, name FROM instruments ORDER BY name COLLATE NOCASE`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var it instrumentItem
+		if rows.Scan(&it.ID, &it.Name) == nil {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// instrumentNames are the investments known, offered when linking a
+// dividend.
+func (a *App) instrumentNames() []string {
+	out := []string{}
+	for _, it := range a.instruments() {
+		out = append(out, it.Name)
+	}
+	return out
+}
+
+func (a *App) apiInstruments(w http.ResponseWriter, _ *http.Request) error {
+	writeJSON(w, map[string]any{"items": a.instruments()})
+	return nil
 }

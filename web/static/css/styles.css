@@ -2213,6 +2213,9 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .review-dups summary > span { flex: 1; }
 .review-dups summary strong { color: var(--bill); }
 .review-dups-sub { display: block; color: var(--text-2); margin-top: 2px; }
+.review-investment-row td { padding-top: 0; }
+tr:has(+ .review-investment-row) td { border-bottom: 0; }
+.review-investment { display: block; width: 100%; max-width: 420px; }
 .review-dups .review-dups-chev { transition: transform .15s; }
 .review-dups[open] .review-dups-chev { transform: rotate(180deg); }
 .review-dups .tx-table { margin: 0 12px 10px; width: calc(100% - 24px); background: var(--surface); }

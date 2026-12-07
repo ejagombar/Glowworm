@@ -86,6 +86,20 @@ func (x *Executor) Apply(tx *sql.Tx, ent *audit.AuditRow, reapply bool) error {
 	case "holding_event.deleted":
 		return setLive(tx, "holding_events", "buy, sell or holding", str(revert["holding_event_id"]), !reapply)
 
+	case "dividend.linked":
+		from, to := after["instrument_id"], before["instrument_id"]
+		if reapply {
+			from, to = to, from
+		}
+		ok, err := holdings.RestoreDividendLink(tx, str(revert["transaction_id"]), from, to)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return conflict("that dividend has been changed or deleted since")
+		}
+		return nil
+
 	case "holding_event.edited":
 		id := str(revert["holding_event_id"])
 		from, to := after, before

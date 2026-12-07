@@ -207,3 +207,65 @@ func TestHoldingWorthSetsPrice(t *testing.T) {
 		}
 	}
 }
+
+// A dividend linked by hand is undone and redone; only a dividend in a
+// savings account can be linked.
+func TestLinkDividend(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ts := "2026-01-01T00:00:00Z"
+	for _, q := range []string{
+		`INSERT INTO accounts (id, name, type, color, currency, created_at, updated_at) VALUES
+			('a1','ISA','savings','#000','GBP','` + ts + `','` + ts + `'), ('c1','Current','debit','#000','GBP','` + ts + `','` + ts + `')`,
+		`INSERT INTO instruments (id, name, created_at, updated_at) VALUES ('i1','Murray International Trust','` + ts + `','` + ts + `')`,
+		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, dedupe_hash, created_at, updated_at) VALUES
+			('d1','a1','2026-03-01','Murray Int',100,'GBP','return','dividend','h1','` + ts + `','` + ts + `'),
+			('d2','c1','2026-03-01','Murray Int',100,'GBP','return','dividend','h2','` + ts + `','` + ts + `'),
+			('n1','a1','2026-03-01','Interest',100,'GBP','return','interest','h3','` + ts + `','` + ts + `')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer := &audit.Writer{DB: db}
+	svc := &holdings.Service{DB: db, Audit: writer, Clock: clock.New("Europe/London")}
+	engine := audit.NewEngine(db, writer)
+	x := &auditexec.Executor{DB: db, Txs: &repos.Transactions{DB: db}, Accounts: &repos.Accounts{DB: db}, Categories: &repos.Categories{DB: db}}
+	linked := func() string {
+		var id string
+		_ = db.QueryRow(`SELECT COALESCE(instrument_id, '') FROM transactions WHERE id = 'd1'`).Scan(&id)
+		return id
+	}
+	if err := svc.LinkDividend("d1", "murray international trust"); err != nil {
+		t.Fatal(err)
+	}
+	if linked() != "i1" {
+		t.Fatalf("linked to %q", linked())
+	}
+	var e int64
+	_ = db.QueryRow(`SELECT id FROM audit_entries WHERE action = 'dividend.linked'`).Scan(&e)
+	if _, err := engine.Undo(e, x.Apply); err != nil {
+		t.Fatal(err)
+	}
+	if linked() != "" {
+		t.Errorf("after undo: %q", linked())
+	}
+	if _, err := engine.Redo([]int64{e}, x.Apply); err != nil {
+		t.Fatal(err)
+	}
+	if linked() != "i1" {
+		t.Errorf("after redo: %q", linked())
+	}
+	if err := svc.LinkDividend("d1", ""); err != nil || linked() != "" {
+		t.Errorf("unlink: %q, %v", linked(), err)
+	}
+	if err := svc.LinkDividend("d2", "Murray International Trust"); err == nil {
+		t.Error("linked a dividend in a current account")
+	}
+	if err := svc.LinkDividend("n1", "Murray International Trust"); err == nil {
+		t.Error("linked interest")
+	}
+}
