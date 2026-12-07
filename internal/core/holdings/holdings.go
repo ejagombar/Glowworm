@@ -108,14 +108,16 @@ func TradeHash(t Trade) string {
 }
 
 // InsertTrade records an imported trade, unless the account has it
-// already; inserted says which.
+// already from another import; inserted says which. Two alike in one
+// statement (two regular buys on a day) are both kept, as transactions are.
 func InsertTrade(tx *sql.Tx, t Trade) (inserted bool, err error) {
 	// Not the account: the check is within it, and a moved import's trades
 	// keep their hash.
 	hash := TradeHash(t)
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM holding_events WHERE account_id = ? AND dedupe_hash = ? AND deleted_at IS NULL`,
-		t.AccountID, hash).Scan(&n); err != nil || n > 0 {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM holding_events WHERE account_id = ? AND dedupe_hash = ? AND deleted_at IS NULL
+		AND (import_batch_id IS NULL OR import_batch_id <> ?)`,
+		t.AccountID, hash, t.ImportBatchID).Scan(&n); err != nil || n > 0 {
 		return false, err
 	}
 	now := util.NowStr()

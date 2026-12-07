@@ -103,11 +103,7 @@ func (s *Service) UploadPDFs(files []NamedFile, accountID *string) (*Batch, erro
 		if importer.Sniff(f.Name, f.Data) != importer.KindPDF || !bytes.HasPrefix(f.Data, []byte("%PDF")) {
 			return nil, &ValidationError{Message: fmt.Sprintf("%s isn't a PDF. Import PDFs together, and other files one at a time.", f.Name)}
 		}
-		name := path.Base(strings.ReplaceAll(f.Name, "\\", "/"))
-		if n := seen[name]; n > 0 {
-			name = fmt.Sprintf("%d-%s", n+1, name)
-		}
-		seen[path.Base(f.Name)]++
+		name := zipName(seen, f.Name)
 		// A fixed time, so the same PDFs make the same zip (and hash).
 		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)})
 		if err != nil {
@@ -440,4 +436,16 @@ func refusedFile(err error) bool {
 		return true
 	}
 	return false
+}
+
+// zipName is a PDF's name in the zip, each once: a repeat becomes
+// "2-a.pdf", or the next number free if a file already has that name.
+func zipName(seen map[string]int, raw string) string {
+	base := path.Base(strings.ReplaceAll(raw, "\\", "/"))
+	name := base
+	for n := 2; seen[name] > 0; n++ {
+		name = fmt.Sprintf("%d-%s", n, base)
+	}
+	seen[name]++
+	return name
 }

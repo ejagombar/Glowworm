@@ -3,6 +3,7 @@ package imports
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ejagombar/Glowworm/internal/ai"
@@ -149,5 +150,17 @@ func TestPDFInvestmentStatementKinds(t *testing.T) {
 	if kinds["Top up"] != "deposit" || kinds["Example Trust"] != "dividend" || kinds["Platform fee"] != "fee" ||
 		kinds["Interest"] != "interest" || kinds["Odd row"] != "" {
 		t.Errorf("kinds = %v", kinds)
+	}
+}
+
+// PDFs keep their names in the zip, made unique.
+func TestZipNamesUnique(t *testing.T) {
+	seen := map[string]int{}
+	var got []string
+	for _, n := range []string{"a.pdf", "a.pdf", "2-a.pdf", `dir\b.pdf`, `other\b.pdf`} {
+		got = append(got, zipName(seen, n))
+	}
+	if want := "a.pdf 2-a.pdf 2-2-a.pdf b.pdf 2-b.pdf"; strings.Join(got, " ") != want {
+		t.Errorf("names = %q, want %q", strings.Join(got, " "), want)
 	}
 }

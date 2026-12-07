@@ -959,6 +959,9 @@ func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsRev
 			}
 		}
 		r.Type = typeFor(r.AmountMinor)
+		if importer.IsReturn(r.Kind) {
+			r.Type = core.TypeReturn
+		}
 		r.GroupKey = GroupKey(r.Description, r.Destination, r.AmountMinor)
 		if catID.Valid {
 			s := catID.String
@@ -1228,7 +1231,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			// only), not its transactions.
 			if importer.IsTrade(r.kind) {
 				if accountType != core.AccountSavings {
-					continue
+					return &ValidationError{Message: "Buys and sells can only go into a savings account. Pick one, or leave them out under Change columns."}
 				}
 				instID, ok, err := holdings.FindOrCreate(tx, sh.Ident)
 				if err != nil {
