@@ -10,6 +10,8 @@
     <div class="savings-meta">
       <span class="savings-age{{if $a.Due}} due{{end}}">{{if $a.Due}}<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{{end}}{{$a.StatusText}}</span>
     </div>
+    <div class="savings-detail-body">
+    <div class="savings-detail-side">
     <div class="panel">
       {{template "balance-panel" dict "A" $a.Card "Currency" $.Currency "Symbol" (symbol $.Currency) "Vals" $a.Vals "Diffs" $a.Diffs "Loaded" true}}
     </div>
@@ -17,10 +19,14 @@
       <h3 class="savings-section-title">Returns</h3>
       <div class="savings-returns" data-savings-returns>{{with $a.Returns}}{{template "savings-returns" .}}{{end}}</div>
     </section>
+    </div>
+    <div class="savings-detail-main">
     <section class="panel savings-section">
       <h3 class="savings-section-title">Holdings</h3>
       <div class="savings-holdings" data-savings-holdings data-account-id="{{$a.ID}}">{{with $a.Holdings}}{{template "savings-holdings" .}}{{end}}</div>
     </section>
+    </div>
+    </div>
   </article>
 </section>
 {{end}}

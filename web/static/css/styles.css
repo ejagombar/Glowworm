@@ -2528,7 +2528,31 @@ a.savings-link:active { background: var(--surface-2); }
 .savings-detail-title { flex: 1; min-width: 0; }
 .savings-detail-head.is-stacked { align-items: flex-start; }
 .savings-detail-head.is-stacked h2 { line-height: 1.3; padding-top: 2px; }
-.savings-detail { display: flex; flex-direction: column; gap: 12px; max-width: 720px; min-width: 0; }
+.savings-detail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* Below the title the page splits in two on a wide screen: the balance and
+   returns (or, for an investment, setting a price and its dividends) in a
+   side column, the holdings (or buys and sells) taking the rest. On a phone
+   the columns melt away and the sections stack, in reading order. */
+.savings-detail-body, .savings-detail-side, .savings-detail-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+@media (max-width: 1000px) {
+  .savings-detail-body { display: contents; }
+  .savings-detail-side, .savings-detail-main { display: contents; }
+  .savings-detail .holding-price-section { order: 1; }
+  .savings-detail .holding-events-section { order: 2; }
+  .savings-detail .savings-detail-side > .holding-price-section ~ * { order: 3; }
+}
+@media (min-width: 1001px) {
+  .savings-detail-body { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); grid-template-areas: "side main"; gap: 16px; align-items: start; }
+  .savings-detail-side { grid-area: side; }
+  .savings-detail-main { grid-area: main; }
+  [data-holding-page] .savings-detail-body { grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); grid-template-areas: "main side"; }
+  /* The side column is narrow: the date box and button share a line under
+     the amount. */
+  .savings-detail-side .balance-update { grid-template-columns: 1fr auto; }
+  .savings-detail-side .balance-update .field-unit { grid-column: 1 / -1; }
+  .savings-detail-side .balance-update .date-box { width: 100%; }
+  .savings-detail-side .savings-returns-table { max-width: none; }
+}
 .savings-detail-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .savings-detail-head h2 { font-size: 20px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .savings-detail .savings-meta { margin-top: -6px; }

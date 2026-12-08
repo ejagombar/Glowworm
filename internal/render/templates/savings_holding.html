@@ -11,22 +11,9 @@
     <dl class="panel holding-stats">
       {{range .Stats}}<div><dt>{{.Label}}</dt><dd class="num{{with .Class}} {{.}}{{end}}">{{.Value}}</dd>{{with .Note}}<dd class="muted holding-stat-note">{{.}}</dd>{{end}}</div>{{end}}
     </dl>
-    <section class="panel savings-section">
-      <details class="holding-form-wrap">
-        <summary>Set a price</summary>
-        <form class="holding-form" data-holding-form="price">
-          <div class="holding-form-row">
-            <label class="holding-field"><span>Price per unit</span>
-              <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="price" inputmode="decimal" autocomplete="off" placeholder="4.56" /></span></label>
-            <label class="holding-field"><span>Or worth in all</span>
-              <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="value" data-money inputmode="decimal" autocomplete="off" /></span></label>
-            <label class="holding-field"><span>On</span><input class="field" name="date" type="date" /></label>
-          </div>
-          <button class="btn btn-primary" type="submit">Set price</button>
-        </form>
-      </details>
-    </section>
-    <section class="panel savings-section">
+    <div class="savings-detail-body">
+    <div class="savings-detail-main">
+    <section class="panel savings-section holding-events-section">
       <h3 class="savings-section-title">Buys, sells and recorded holdings</h3>
       {{if .Events}}
       <ul class="holding-events">{{range .Events}}
@@ -43,6 +30,23 @@
       <p class="muted">None left. Record a holding from the account's page.</p>
       {{end}}
     </section>
+    </div>
+    <div class="savings-detail-side">
+    <section class="panel savings-section holding-price-section">
+      <details class="holding-form-wrap">
+        <summary>Set a price</summary>
+        <form class="holding-form" data-holding-form="price">
+          <div class="holding-form-row">
+            <label class="holding-field"><span>Price per unit</span>
+              <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="price" inputmode="decimal" autocomplete="off" placeholder="4.56" /></span></label>
+            <label class="holding-field"><span>Or worth in all</span>
+              <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="value" data-money inputmode="decimal" autocomplete="off" /></span></label>
+            <label class="holding-field"><span>On</span><input class="field" name="date" type="date" /></label>
+          </div>
+          <button class="btn btn-primary" type="submit">Set price</button>
+        </form>
+      </details>
+    </section>
     {{if .Dividends}}
     <section class="panel savings-section">
       <h3 class="savings-section-title">Dividends</h3>
@@ -57,6 +61,8 @@
       </ul>
     </section>
     {{end}}
+    </div>
+    </div>
   </article>
 </section>
 {{end}}
