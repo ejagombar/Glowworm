@@ -1,6 +1,7 @@
 package server
 
 import (
+	"math"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -233,6 +234,15 @@ func (a *App) handleSavingsHolding(w http.ResponseWriter, r *http.Request) error
 	if h.Dividends != 0 {
 		p.Stats = append(p.Stats, holdingStat{Label: "Dividends", Value: money.Format(h.Dividends, cc), Class: "pos"})
 	}
+	// Yield: the last year's dividends against what it's worth now, and
+	// against what it cost.
+	if y := book.DividendsBetween(acc, in.ID, ledger.YearBefore(book.Today), book.Today); y > 0 && h.Valued && h.Value > 0 {
+		st := holdingStat{Label: "Yield", Value: yieldText(y, h.Value)}
+		if h.CostKnown && h.Cost > 0 {
+			st.Note = yieldText(y, h.Cost) + " on cost"
+		}
+		p.Stats = append(p.Stats, st)
+	}
 	evs, err := a.Holdings.Events(acc.ID, in.ID)
 	if err != nil {
 		return err
@@ -364,4 +374,9 @@ func (a *App) instrumentNames() []string {
 func (a *App) apiInstruments(w http.ResponseWriter, _ *http.Request) error {
 	writeJSON(w, map[string]any{"items": a.instruments()})
 	return nil
+}
+
+// yieldText is dividends as a share of base, as a percentage to 0.1.
+func yieldText(dividends, base int64) string {
+	return strconv.FormatFloat(math.Round(float64(dividends)*1000/float64(base))/10, 'f', 1, 64) + "%"
 }
