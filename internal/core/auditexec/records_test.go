@@ -94,6 +94,38 @@ func TestUndoingAnAccountEditPutsBackWhatItChanged(t *testing.T) {
 	_ = second
 }
 
+// Undoing setting a tax wrapper puts back none, and redoing it sets it again.
+func TestUndoingATaxWrapperChange(t *testing.T) {
+	l := newLedger(t)
+	svc := l.accounts()
+	a, err := svc.Create(accounts.Input{Name: "ISA", Type: "savings", Color: "#111111"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	if _, err := svc.Update(a.ID, accounts.Input{Name: "ISA", Type: "savings", Wrapper: strp("isa"), Flexible: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	edit := l.last()
+	wrap := func() string {
+		t.Helper()
+		var w string
+		var flex bool
+		if err := l.db.QueryRow(`SELECT wrapper, flexible FROM accounts WHERE id = ?`, a.ID).Scan(&w, &flex); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%q %v", w, flex)
+	}
+	l.undo(edit)
+	if got := wrap(); got != `"" false` {
+		t.Fatalf("after undo: %s", got)
+	}
+	l.redo(edit)
+	if got := wrap(); got != `"isa" true` {
+		t.Fatalf("after redo: %s", got)
+	}
+}
+
 func TestAnAccountIsNotUndoneFromUnderItsTransactions(t *testing.T) {
 	l := newLedger(t)
 	svc := l.accounts()

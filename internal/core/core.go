@@ -63,6 +63,22 @@ var Palette = []string{
 	"#2f7fb0", "#7a58b8", "#2e9d8f", "#6b7280",
 }
 
+// Wrappers are the tax wrappers a savings account can be in (accounts.wrapper).
+var Wrappers = []string{"isa", "lisa", "junior_isa", "pension", "workplace_pension"}
+
+// ValidWrapper is whether w is a wrapper an account can have ("" for none).
+func ValidWrapper(w string) bool {
+	if w == "" {
+		return true
+	}
+	for _, x := range Wrappers {
+		if x == w {
+			return true
+		}
+	}
+	return false
+}
+
 type Account struct {
 	ID                  string  `json:"id"`
 	Name                string  `json:"name"`
@@ -76,6 +92,8 @@ type Account struct {
 	IBAN                string  `json:"-"`
 	BIC                 string  `json:"-"`
 	Notes               string  `json:"notes"`
+	Wrapper             string  `json:"wrapper"`  // a savings account's tax wrapper (Wrappers), or ""
+	Flexible            bool    `json:"flexible"` // an ISA whose withdrawals can be paid back in the tax year
 	CreatedAt           string  `json:"created_at"`
 	UpdatedAt           string  `json:"updated_at"`
 	DeletedAt           *string `json:"-"`

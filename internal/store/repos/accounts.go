@@ -13,7 +13,7 @@ type Accounts struct{ DB *store.DB }
 
 // AccountCols are the columns ScanAccount reads, in its order.
 const AccountCols = `id, name, type, color, currency, opening_balance_minor, COALESCE(opening_balance_date,''),
-	account_number, sort_code, iban, bic, notes,
+	account_number, sort_code, iban, bic, notes, wrapper, flexible,
 	created_at, updated_at, deleted_at`
 
 const accountCols = AccountCols
@@ -25,7 +25,7 @@ func ScanAccount(sc Scanner) (*core.Account, error) {
 	var a core.Account
 	var openingDate, deletedAt sql.NullString
 	err := sc.Scan(&a.ID, &a.Name, &a.Type, &a.Color, &a.Currency, &a.OpeningBalanceMinor, &openingDate,
-		&a.AccountNumber, &a.SortCode, &a.IBAN, &a.BIC, &a.Notes,
+		&a.AccountNumber, &a.SortCode, &a.IBAN, &a.BIC, &a.Notes, &a.Wrapper, &a.Flexible,
 		&a.CreatedAt, &a.UpdatedAt, &deletedAt)
 	if err != nil {
 		return nil, err
@@ -91,10 +91,10 @@ func (r *Accounts) Create(tx *sql.Tx, a *core.Account) error {
 	}
 	_, err := exec(r.DB, tx, `INSERT INTO accounts
 		(id, name, type, color, currency, opening_balance_minor, opening_balance_date, account_number, sort_code, iban, bic, notes,
-		 created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 wrapper, flexible, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		a.ID, a.Name, a.Type, a.Color, a.Currency, a.OpeningBalanceMinor, nullIfEmpty(a.OpeningBalanceDate),
-		a.AccountNumber, a.SortCode, a.IBAN, a.BIC, a.Notes,
+		a.AccountNumber, a.SortCode, a.IBAN, a.BIC, a.Notes, a.Wrapper, a.Flexible,
 		a.CreatedAt, a.UpdatedAt)
 	return err
 }
@@ -102,10 +102,10 @@ func (r *Accounts) Create(tx *sql.Tx, a *core.Account) error {
 func (r *Accounts) Update(tx *sql.Tx, a *core.Account) error {
 	a.UpdatedAt = util.NowStr()
 	_, err := exec(r.DB, tx, `UPDATE accounts SET name=?, type=?, color=?, currency=?, opening_balance_minor=?,
-		opening_balance_date=?, account_number=?, sort_code=?, iban=?, bic=?, notes=?,
+		opening_balance_date=?, account_number=?, sort_code=?, iban=?, bic=?, notes=?, wrapper=?, flexible=?,
 		updated_at=? WHERE id=? AND deleted_at IS NULL`,
 		a.Name, a.Type, a.Color, a.Currency, a.OpeningBalanceMinor, nullIfEmpty(a.OpeningBalanceDate),
-		a.AccountNumber, a.SortCode, a.IBAN, a.BIC, a.Notes,
+		a.AccountNumber, a.SortCode, a.IBAN, a.BIC, a.Notes, a.Wrapper, a.Flexible,
 		a.UpdatedAt, a.ID)
 	return err
 }

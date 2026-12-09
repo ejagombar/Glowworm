@@ -38,7 +38,7 @@ var accountFields = []field{
 	{"name", "name"}, {"type", "type"}, {"color", "colour"}, {"currency", "currency"},
 	{"opening_balance_minor", "opening balance"}, {"opening_balance_date", "opening balance date"},
 	{"notes", "notes"}, {"account_number", "account number"}, {"sort_code", "sort code"},
-	{"iban", "IBAN"}, {"bic", "BIC"},
+	{"iban", "IBAN"}, {"bic", "BIC"}, {"wrapper", "tax wrapper"}, {"flexible", "flexible ISA"},
 }
 
 var categoryFields = []field{{"name", "name"}, {"color", "colour"}, {"type", "type"}, {"description", "description"}}
@@ -101,6 +101,7 @@ func (x *Executor) applyAccountUpdate(tx *sql.Tx, id string, from, to map[string
 		"name": a.Name, "type": a.Type, "color": a.Color, "currency": a.Currency,
 		"opening_balance_minor": a.OpeningBalanceMinor, "opening_balance_date": a.OpeningBalanceDate,
 		"notes": a.Notes, "account_number": a.AccountNumber, "sort_code": a.SortCode, "iban": a.IBAN, "bic": a.BIC,
+		"wrapper": a.Wrapper, "flexible": a.Flexible,
 	}, from, to)
 	for k, v := range set {
 		switch k {
@@ -126,6 +127,10 @@ func (x *Executor) applyAccountUpdate(tx *sql.Tx, id string, from, to map[string
 			a.IBAN = str(v)
 		case "bic":
 			a.BIC = str(v)
+		case "wrapper":
+			a.Wrapper = str(v)
+		case "flexible":
+			a.Flexible = v == true
 		}
 	}
 	if len(set) > 0 {

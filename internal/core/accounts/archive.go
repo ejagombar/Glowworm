@@ -57,8 +57,11 @@ type snapAccount struct {
 	IBAN                string `json:"iban,omitempty"`
 	BIC                 string `json:"bic,omitempty"`
 	Notes               string `json:"notes,omitempty"`
-	CreatedAt           string `json:"created_at"`
-	UpdatedAt           string `json:"updated_at"`
+	// Archives from before these leave them out: no wrapper, not flexible.
+	Wrapper   string `json:"wrapper,omitempty"`
+	Flexible  bool   `json:"flexible,omitempty"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 type snapValuation struct {
@@ -140,10 +143,10 @@ func buildSnapshot(q querier, id string) (*snapshot, error) {
 	a := &ab.Account
 	var openDate sql.NullString
 	err := q.QueryRow(`SELECT id, name, type, color, currency, opening_balance_minor, opening_balance_date,
-		account_number, sort_code, iban, bic, notes, created_at, updated_at
+		account_number, sort_code, iban, bic, notes, wrapper, flexible, created_at, updated_at
 		FROM accounts WHERE id = ? AND deleted_at IS NULL`, id).
 		Scan(&a.ID, &a.Name, &a.Type, &a.Color, &a.Currency, &a.OpeningBalanceMinor, &openDate,
-			&a.AccountNumber, &a.SortCode, &a.IBAN, &a.BIC, &a.Notes, &a.CreatedAt, &a.UpdatedAt)
+			&a.AccountNumber, &a.SortCode, &a.IBAN, &a.BIC, &a.Notes, &a.Wrapper, &a.Flexible, &a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -401,10 +404,10 @@ func (s *Service) RestoreArchive(archiveID string) (*RestoredAccount, error) {
 		res.CategoriesCreated = created
 		now := util.NowStr()
 		if _, err := tx.Exec(`INSERT INTO accounts (id, name, type, color, currency, opening_balance_minor,
-			opening_balance_date, account_number, sort_code, iban, bic, notes, created_at, updated_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			opening_balance_date, account_number, sort_code, iban, bic, notes, wrapper, flexible, created_at, updated_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			a.ID, a.Name, a.Type, a.Color, a.Currency, a.OpeningBalanceMinor, nullIfEmpty(a.OpeningBalanceDate),
-			a.AccountNumber, a.SortCode, a.IBAN, a.BIC, a.Notes, a.CreatedAt, now); err != nil {
+			a.AccountNumber, a.SortCode, a.IBAN, a.BIC, a.Notes, wrapperIfValid(a.Wrapper, a.Type), a.Flexible, a.CreatedAt, now); err != nil {
 			return err
 		}
 		for _, v := range snap.Valuations {
@@ -601,4 +604,13 @@ func plural(n int, word string) string {
 		return fmt.Sprintf("1 %s", word)
 	}
 	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// wrapperIfValid is an archived account's wrapper, or none when it isn't
+// one this build knows or the account isn't a savings account.
+func wrapperIfValid(w, typ string) string {
+	if typ != core.AccountSavings || !core.ValidWrapper(w) {
+		return ""
+	}
+	return w
 }

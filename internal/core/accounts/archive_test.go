@@ -223,3 +223,24 @@ func TestRestoreUsesTheCategoryThatTookADeletedOnesName(t *testing.T) {
 		t.Errorf("the old category came back as %q (%v), want Groceries", name, err)
 	}
 }
+
+// A deleted ISA comes back from its archive still an ISA, flexible.
+func TestArchiveKeepsTheTaxWrapper(t *testing.T) {
+	f := newFixture(t)
+	yes := true
+	a, err := f.s.Create(Input{Name: "ISA", Type: "savings", Currency: "GBP", Wrapper: strp("isa"), Flexible: &yes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arc, err := f.s.Delete(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RestoreArchive(arc.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.Repos.Get(a.ID)
+	if err != nil || got.Wrapper != "isa" || !got.Flexible {
+		t.Fatalf("restored as %+v %v", got, err)
+	}
+}

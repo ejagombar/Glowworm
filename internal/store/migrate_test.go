@@ -300,3 +300,40 @@ func TestUpgradeFromFirstReleaseWithOldOrphan(t *testing.T) {
 		t.Errorf("at version %d, latest is %d", v, all[len(all)-1].version)
 	}
 }
+
+// Accounts from before 0005 gain no wrapper and aren't flexible, keeping
+// everything else; the new columns take only the values they allow.
+func TestMigration5WrapperKeepsAccounts(t *testing.T) {
+	path := t.TempDir() + "/old.db"
+	openAt(t, path, 4)
+	raw, err := sql.Open("sqlite", sqliteDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO accounts (id, name, type, color, currency, opening_balance_minor, opening_balance_date,
+		notes, created_at, updated_at) VALUES ('a1','Stocks and shares ISA','savings','#000','GBP',12345,'2026-04-06','n','t','t'),
+		('a2','Current','debit','#111','GBP',0,NULL,'','t','t')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var name, wrapper, notes, date string
+	var flexible, opening int64
+	if err := db.QueryRow(`SELECT name, wrapper, flexible, notes, opening_balance_minor, opening_balance_date FROM accounts WHERE id = 'a1'`).
+		Scan(&name, &wrapper, &flexible, &notes, &opening, &date); err != nil {
+		t.Fatal(err)
+	}
+	if name != "Stocks and shares ISA" || wrapper != "" || flexible != 0 || notes != "n" || opening != 12345 || date != "2026-04-06" {
+		t.Errorf("after 0005: %q %q %d %q %d %q", name, wrapper, flexible, notes, opening, date)
+	}
+	if _, err := db.Exec(`UPDATE accounts SET wrapper = 'isa', flexible = 1 WHERE id = 'a1'`); err != nil {
+		t.Errorf("marking an ISA flexible: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE accounts SET wrapper = 'bogus' WHERE id = 'a2'`); err == nil {
+		t.Error("an unknown wrapper was stored")
+	}
+}
