@@ -1018,8 +1018,8 @@ const WIDGET_CONVERSIONS = {
   pie: ["pie", "percent_bar", "table"],
   table: ["bar", "line", "pie", "percent_bar", "table"],
   number: ["number"],
-  progress: ["progress", "table"],
-  percent_bar: ["percent_bar", "pie", "table"],
+  progress: ["progress", "number", "table"],
+  percent_bar: ["percent_bar", "pie", "number", "table"],
   text: ["text"],
   transactions: ["transactions", "table"],
 };
@@ -1033,7 +1033,12 @@ function openDrawer(id) {
   document.getElementById("wTitle").value = card.dataset.widgetTitle || "";
   const sel = document.getElementById("wType");
   const typ = card.dataset.widgetType || "bar";
-  const allowed = WIDGET_CONVERSIONS[typ] || [typ];
+  state.editingPlan = card.dataset.widgetPlan ? JSON.parse(card.dataset.widgetPlan) : null;
+  const editingData = (() => { try { return JSON.parse(card.dataset.widgetData || "{}"); } catch (e) { return {}; } })();
+  // A number or table made from a percentage bar or progress widget's query
+  // can still switch to anything that one could.
+  state.editingFamily = PART_SHAPES.includes(typ) ? typ : (state.editingPlan && PART_SHAPES.includes(state.editingPlan.of) ? state.editingPlan.of : "");
+  const allowed = WIDGET_CONVERSIONS[state.editingFamily || typ] || [typ];
   Array.from(sel.options).forEach((o) => {
     o.hidden = !allowed.includes(o.value);
     o.disabled = !allowed.includes(o.value);
@@ -1045,7 +1050,7 @@ function openDrawer(id) {
     sel.appendChild(opt);
   }
   sel.value = typ;
-  state.editingPlan = card.dataset.widgetPlan ? JSON.parse(card.dataset.widgetPlan) : null;
+  document.getElementById("wShowKey").checked = !(state.editingPlan ? state.editingPlan.hide_key : editingData.hide_key);
   fillProjectionFields(state.editingPlan && state.editingPlan.project);
   state.editingFormat = (() => { try { return JSON.parse(card.dataset.widgetData || "{}").format || "money"; } catch (e) { return "money"; } })();
   fillTargetFields(state.editingPlan && state.editingPlan.targets);
@@ -1060,6 +1065,9 @@ function openDrawer(id) {
 // ---- Projection settings in the widget drawer. They edit the "project"
 // part of a widget's saved query (see SpecProjection in the server).
 const PROJECTABLE = ["line", "bar", "number"];
+// Widgets whose query gives parts of a whole: a number or table made from
+// one is worked out from those parts (the saved query's "of").
+const PART_SHAPES = ["percent_bar", "progress"];
 
 function fillProjectionFields(p) {
   const $ = (id) => document.getElementById(id);
@@ -1088,7 +1096,10 @@ function syncProjectionFields() {
   const box = document.getElementById("wProjection");
   if (!box) return;
   const typ = document.getElementById("wType").value;
-  box.hidden = !(state.editingPlan && PROJECTABLE.includes(typ));
+  const keyRow = document.getElementById("wKeyRow");
+  if (keyRow) keyRow.hidden = typ !== "percent_bar";
+  // Parts of a whole aren't a time series to carry on.
+  box.hidden = !(state.editingPlan && PROJECTABLE.includes(typ) && !state.editingFamily);
   const method = document.getElementById("wProjMethod").value;
   box.querySelectorAll("[data-proj-show]").forEach((row) => {
     row.hidden = !method || !row.dataset.projShow.split(" ").includes(method);
@@ -1809,8 +1820,9 @@ function widgetBodyHTML(widget) {
   }
   if (widget.type === "text") return `<div class="text-widget"><p>${esc(data.body)}</p></div>`;
   if (widget.type === "table") {
-    return `<div class="table-widget"><table><thead><tr>${(data.columns || []).map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>
-      <tbody>${(data.rows || []).map((r) => `<tr>${r.map((c, i) => `<td class="${i === r.length - 1 ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    const num = tableNumericColumns(data.columns || [], data.rows || []);
+    return `<div class="table-widget"><table><thead><tr>${(data.columns || []).map((c, i) => `<th class="${num[i] ? "num" : ""}">${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>${(data.rows || []).map((r) => `<tr>${r.map((c, i) => `<td class="${num[i] ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   }
   if (widget.type === "transactions") {
     const rows = (data.transactions || []).map((tx) => {
@@ -1969,8 +1981,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // A widget with a saved query is run again with its new settings, so
       // the card shows exactly what the dashboard will.
+      const showKey = document.getElementById("wShowKey").checked;
       if (plan) {
         plan = withProjection(plan, newType);
+        const family = state.editingFamily;
+        if (family && family !== newType) plan.of = family;
+        else delete plan.of;
+        if (newType === "percent_bar" && !showKey) plan.hide_key = true;
+        else if (newType === "percent_bar") delete plan.hide_key;
         const targets = TARGETABLE.includes(newType) ? collectTargets() : [];
         if (targets.length) plan.targets = targets;
         else delete plan.targets;
@@ -1989,6 +2007,10 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (data && window.convertWidgetData) {
         data = convertWidgetData(card.dataset.widgetType, newType, data);
+      }
+      if (data && newType === "percent_bar") {
+        if (showKey) delete data.hide_key;
+        else data.hide_key = true;
       }
       save();
     });

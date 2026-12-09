@@ -86,6 +86,16 @@ function widgetEmptyHTML() {
   return `<div class="widget-empty">No data yet</div>`;
 }
 
+// tableNumericColumns says which of a table's columns hold figures (money,
+// percentages, counts), to right-align them and hide them in privacy mode.
+// The first column labels the rows; the last is always treated as figures.
+const FIGURE_CELL = /^[−+-]?\s*(?:[£$€]|[A-Z]{3}\s)?[−+-]?[\d.,]+\s*%?$|^—$|^<1%$/;
+function tableNumericColumns(cols, rows) {
+  const n = Math.max(cols.length, ...rows.map((r) => r.length));
+  return Array.from({ length: n }, (_, i) => i === n - 1 && i > 0 || (i > 0 && rows.some((r) => r[i] && r[i] !== "—")
+    && rows.every((r) => !r[i] || FIGURE_CELL.test(String(r[i]).trim()))));
+}
+
 function convertWidgetData(from, to, data) {
   if (from === to) return data;
 
@@ -392,7 +402,7 @@ function percentBarHTML(data) {
     + (data.over_text ? `<li class="neg"><span class="pbar-swatch"></span><span class="pbar-label">Over</span><span class="pbar-val">${esc(data.over_text)}</span><span class="pbar-share"></span></li>` : "");
   return `<div class="pbar-widget"><div class="pbar-head">${head}</div>`
     + `<div class="pbar-track" role="img" aria-label="${esc(items.map((it) => `${it.label} ${it.value_text}`).join(", "))}">${segs}${left}</div>`
-    + `<ul class="pbar-legend">${key}</ul>${data.caption ? `<div class="num-caption">${esc(data.caption)}</div>` : ""}</div>`;
+    + (data.hide_key ? "" : `<ul class="pbar-legend">${key}</ul>`) + `${data.caption ? `<div class="num-caption">${esc(data.caption)}</div>` : ""}</div>`;
 }
 
 function lineChartSVG(data, width = 640, height = 260, view = null) {
@@ -972,11 +982,12 @@ function widgetBody(widget) {
     const cols = data.columns || [];
     const rows = data.rows || [];
     const links = data.links || [];
+    const num = tableNumericColumns(cols, rows);
     const cell = (v, ri, i) => (i === 0 && links[ri]
       ? `<a class="table-link" href="${esc(links[ri])}" title="See these transactions">${esc(v)}</a>` : esc(v));
     return `<div class="table-widget"><table>
-      <thead><tr>${cols.map((c, i) => `<th${i === cols.length - 1 ? ' class="num"' : ""}>${esc(c)}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map((r, ri) => `<tr>${r.map((v, i) => `<td${i === r.length - 1 ? ' class="num"' : ""}>${cell(v, ri, i)}</td>`).join("")}</tr>`).join("")}</tbody>
+      <thead><tr>${cols.map((c, i) => `<th${num[i] ? ' class="num"' : ""}>${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((r, ri) => `<tr>${r.map((v, i) => `<td${num[i] ? ' class="num"' : ""}>${cell(v, ri, i)}</td>`).join("")}</tr>`).join("")}</tbody>
     </table></div>`;
   }
   if (t === "transactions") {
