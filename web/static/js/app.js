@@ -3080,6 +3080,13 @@ let accountLoaded = null;
 const accountIsCredit = () => document.getElementById("accType").value === "credit";
 function syncOpeningLabel() {
   document.getElementById("accOpeningLabel").textContent = accountIsCredit() ? "Owed at opening" : "Opening balance";
+  syncWrapperFields();
+}
+// Only a savings account has a tax wrapper, and only an ISA can be flexible.
+function syncWrapperFields() {
+  const savings = document.getElementById("accType").value === "savings";
+  document.getElementById("accWrapperRow").hidden = !savings;
+  document.getElementById("accFlexibleRow").hidden = !savings || document.getElementById("accWrapper").value !== "isa";
 }
 
 function accountPayload() {
@@ -3090,6 +3097,9 @@ function accountPayload() {
     opening_balance_minor: isNaN(opening) ? 0 : Math.round(opening * 100),
     opening_balance_date: document.getElementById("accOpeningDate").value || "",
   };
+  const wrapper = body.type === "savings" ? document.getElementById("accWrapper").value : "";
+  body.wrapper = wrapper;
+  body.flexible = wrapper === "isa" && document.getElementById("accFlexible").checked;
   const editing = !!document.getElementById("accountForm").dataset.accountId;
   Object.entries(ACCOUNT_BANK_FIELDS).forEach(([key, el]) => {
     const value = document.getElementById(el).value.trim();
@@ -3288,7 +3298,7 @@ document.addEventListener("DOMContentLoaded", () => {
 // click outside) until the page is left: Add account brings them back.
 // They're only kept in memory.
 let accountDraft = null;
-const ACCOUNT_DRAFT_FIELDS = ["accTitle", "accType", "accOpening", "accOpeningDate"];
+const ACCOUNT_DRAFT_FIELDS = ["accTitle", "accType", "accWrapper", "accOpening", "accOpeningDate"];
 function keepAccountDraft() {
   const form = document.getElementById("accountForm");
   if (!form || form.dataset.accountId || form.dataset.saved) return;
@@ -3297,6 +3307,7 @@ function keepAccountDraft() {
   fields.forEach((x) => (draft[x] = document.getElementById(x).value));
   // A date half typed in isn't a value yet, so keep what the box shows.
   draft.dateText = document.getElementById("accOpeningDate").parentNode.querySelector(".date-box-text")?.value || "";
+  draft.flexible = document.getElementById("accFlexible").checked;
   const touched = fields.some((x) => x !== "accType" && draft[x].trim() !== "") || draft.accType !== "debit" || draft.dateText.trim() !== "";
   accountDraft = touched ? draft : null;
 }
@@ -3306,6 +3317,7 @@ function restoreAccountDraft() {
     const el = document.getElementById(x);
     if (el) el.value = v;
   });
+  document.getElementById("accFlexible").checked = !!accountDraft.flexible;
   const text = document.getElementById("accOpeningDate").parentNode.querySelector(".date-box-text");
   if (text && !accountDraft.accOpeningDate) text.value = accountDraft.dateText;
 }
@@ -3321,12 +3333,15 @@ function openAccountForm(id) {
   document.getElementById("accountModalSub").textContent = id ? "Edit this account's details." : "Add a new account to Glowworm.";
   document.getElementById("accDangerZone").hidden = !id;
   accountLoaded = null;
-  ["accTitle", "accOpening", "accOpeningDate", ...Object.values(ACCOUNT_BANK_FIELDS)].forEach((x) => (document.getElementById(x).value = ""));
+  ["accTitle", "accWrapper", "accOpening", "accOpeningDate", ...Object.values(ACCOUNT_BANK_FIELDS)].forEach((x) => (document.getElementById(x).value = ""));
+  document.getElementById("accFlexible").checked = false;
   if (id) {
     fetch(`/api/v1/accounts/${id}`).then((r) => jsonOk(r)).then((a) => {
       if (form.dataset.accountId !== id) return;
       document.getElementById("accTitle").value = a.name || "";
       document.getElementById("accType").value = a.type || "debit";
+      document.getElementById("accWrapper").value = a.wrapper || "";
+      document.getElementById("accFlexible").checked = !!a.flexible;
       document.getElementById("accOpening").value = a.opening_balance_minor != null ? ((a.type === "credit" ? -1 : 1) * a.opening_balance_minor / 100).toFixed(2) : "";
       syncOpeningLabel();
       document.getElementById("accOpeningDate").value = a.opening_balance_date || "";
@@ -3690,6 +3705,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("accSaveBtn")?.addEventListener("click", (e) => { e.preventDefault(); saveAccount(); });
   document.getElementById("accCancelBtn")?.addEventListener("click", () => closeModal("accountModal"));
   document.getElementById("accType")?.addEventListener("change", syncOpeningLabel);
+  document.getElementById("accWrapper")?.addEventListener("change", syncWrapperFields);
   document.querySelectorAll("[data-action='close-account']").forEach((b) => b.addEventListener("click", () => closeModal("accountModal")));
   // The new-transaction modal is wired in the boot handler (guarded by
   // #newTxBtn). An unguarded copy here threw on pages without it and killed
