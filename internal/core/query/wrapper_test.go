@@ -48,3 +48,22 @@ func TestISAAllowanceExampleUsesWrapper(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", strings.Join(got, "|"), want)
 	}
 }
+
+// A label may name a year only if the SQL fixes it.
+func TestLabelsFollowSQL(t *testing.T) {
+	now := "SELECT 1 FROM uk_rules WHERE date('now') BETWEEN start_date AND end_date"
+	for _, c := range []struct {
+		title, caption, sql string
+		ok                  bool
+	}{
+		{"ISA allowance used this tax year", "Paid in against the allowance", now, true},
+		{"ISA allowance used 2026/27", "", now, false},
+		{"Allowance", "Paid in during 2026", now, false},
+		{"Spending in 2025", "", "SELECT 1 WHERE date BETWEEN '2025-01-01' AND '2025-12-31'", true},
+		{"Top 10 shops", "", now, true},
+	} {
+		if err := labelsFollowSQL(c.title, c.caption, c.sql); (err == nil) != c.ok {
+			t.Errorf("%q / %q: %v", c.title, c.caption, err)
+		}
+	}
+}

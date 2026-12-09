@@ -557,6 +557,25 @@ func checkSpec(sp *Spec, typ string, res *QueryResult) error {
 	return nil
 }
 
+// yearInLabel finds a year ("2026") or tax year ("2026/27") in a label.
+var yearInLabel = regexp.MustCompile(`\b(19|20)\d\d(/\d\d)?\b`)
+
+// labelsFollowSQL refuses a title or caption naming a year the widget's
+// SQL doesn't: a pinned widget works its period out afresh each time (from
+// today, or the period being viewed), so the label would go stale.
+func labelsFollowSQL(title, caption, query string) error {
+	for _, label := range []string{title, caption} {
+		for _, y := range yearInLabel.FindAllString(label, -1) {
+			if !strings.Contains(query, y[:4]) {
+				return fmt.Errorf("%q names %s but the sql doesn't: it works out its period each time it runs, so the label "+
+					"would be wrong once the year changes. Name the period as the sql does (\"this tax year\", \"this year\", "+
+					"\"this month\") or leave it out", label, y)
+			}
+		}
+	}
+	return nil
+}
+
 func chartFormat(f string) string {
 	switch f {
 	case "percent", "number":

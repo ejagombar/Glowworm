@@ -13,8 +13,10 @@ year is the row where `date('now')` falls between them:
     SELECT tax_year, start_date, end_date FROM uk_rules
     WHERE rule = 'isa_allowance' AND date('now') BETWEEN start_date AND end_date
 
-Widgets about allowances should use the current tax year this way (never a
-hard-coded year), so they roll over on 6 April. To show several years, join
+For ISAs, pensions, allowances and tax, "this year" means the current tax
+year, not the calendar year. Widgets about allowances should use the
+current tax year this way (never a hard-coded year), so they roll over on
+6 April, and say "this tax year" in the title, never "2026/27". To show several years, join
 `uk_rules` to the data on the date falling between `start_date` and
 `end_date`.
 

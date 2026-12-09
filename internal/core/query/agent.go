@@ -359,6 +359,12 @@ statement. Each widget is:
   its own period ("this month", "in 2025", "last 6 months") write that range
   in SQL relative to date('now'), e.g. t.date >= date('now','start of month'),
   so it stays correct over time. Never hard-code today's dates.
+- Titles and captions name the period the way the SQL works it out: "this
+  tax year", "this year", "this month", "last 12 months" — never the year
+  or dates it happens to be today ("ISA allowance used this tax year", NOT
+  "ISA allowance used 2026/27"); the app refuses a title or caption with a
+  year the SQL doesn't contain. Don't put figures from the data in them
+  either ("against the ISA allowance", NOT "against the £20,000 allowance").
 - Widgets are pinned and refresh as data is added: every figure from the
   user's data must come from the tables in the widget's SQL, even when it is
   0 or NULL today. NEVER write a figure you found (0 AS paid_in, 120000 AS
@@ -965,6 +971,9 @@ func (s *Service) buildWidgets(specs []agentWidgetSpec, win *TimeWindow) ([]*wid
 		w, res, err := s.runSpec(spec, typ, win)
 		if err == nil {
 			err = checkSpec(spec, typ, res)
+		}
+		if err == nil {
+			err = labelsFollowSQL(title, spec.Caption, spec.SQL)
 		}
 		if err != nil {
 			problems = append(problems, name+": "+err.Error())
