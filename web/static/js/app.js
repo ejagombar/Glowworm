@@ -3085,8 +3085,23 @@ function syncOpeningLabel() {
 // Only a savings account has a tax wrapper, and only an ISA can be flexible.
 function syncWrapperFields() {
   const savings = document.getElementById("accType").value === "savings";
-  document.getElementById("accWrapperRow").hidden = !savings;
+  document.getElementById("accAdvanced").hidden = !savings;
   document.getElementById("accFlexibleRow").hidden = !savings || document.getElementById("accWrapper").value !== "isa";
+}
+// A new account's wrapper starts as its name suggests ("Cash ISA",
+// "Lifetime ISA", "SIPP"), until the wrapper is picked by hand.
+function wrapperFromName(name) {
+  if (/\blifetime isa\b/i.test(name) || /\bLISA\b/.test(name)) return "lisa"; // not "Lisa"
+  if (/\b(junior isa|jisa)\b/i.test(name)) return "junior_isa";
+  if (/\bisa\b/i.test(name)) return "isa";
+  if (/\bsipp\b/i.test(name)) return "pension";
+  return "";
+}
+function guessWrapper() {
+  const form = document.getElementById("accountForm");
+  if (form.dataset.accountId || form.dataset.wrapperPicked) return;
+  document.getElementById("accWrapper").value = wrapperFromName(document.getElementById("accTitle").value);
+  syncWrapperFields();
 }
 
 function accountPayload() {
@@ -3308,6 +3323,7 @@ function keepAccountDraft() {
   // A date half typed in isn't a value yet, so keep what the box shows.
   draft.dateText = document.getElementById("accOpeningDate").parentNode.querySelector(".date-box-text")?.value || "";
   draft.flexible = document.getElementById("accFlexible").checked;
+  draft.wrapperPicked = form.dataset.wrapperPicked || "";
   const touched = fields.some((x) => x !== "accType" && draft[x].trim() !== "") || draft.accType !== "debit" || draft.dateText.trim() !== "";
   accountDraft = touched ? draft : null;
 }
@@ -3318,6 +3334,7 @@ function restoreAccountDraft() {
     if (el) el.value = v;
   });
   document.getElementById("accFlexible").checked = !!accountDraft.flexible;
+  if (accountDraft.wrapperPicked) document.getElementById("accountForm").dataset.wrapperPicked = "1";
   const text = document.getElementById("accOpeningDate").parentNode.querySelector(".date-box-text");
   if (text && !accountDraft.accOpeningDate) text.value = accountDraft.dateText;
 }
@@ -3327,7 +3344,9 @@ function openAccountForm(id) {
   const form = document.getElementById("accountForm");
   form.dataset.accountId = id || "";
   delete form.dataset.saved;
+  delete form.dataset.wrapperPicked;
   delete modal.dataset.changed;
+  document.getElementById("accAdvanced").open = false;
   document.getElementById("accSaveBtn").textContent = id ? "Save changes" : "Add account";
   document.getElementById("accountModalTitle").textContent = id ? "Account settings" : "Add account";
   document.getElementById("accountModalSub").textContent = id ? "Edit this account's details." : "Add a new account to Glowworm.";
@@ -3705,7 +3724,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("accSaveBtn")?.addEventListener("click", (e) => { e.preventDefault(); saveAccount(); });
   document.getElementById("accCancelBtn")?.addEventListener("click", () => closeModal("accountModal"));
   document.getElementById("accType")?.addEventListener("change", syncOpeningLabel);
-  document.getElementById("accWrapper")?.addEventListener("change", syncWrapperFields);
+  document.getElementById("accWrapper")?.addEventListener("change", () => {
+    document.getElementById("accountForm").dataset.wrapperPicked = "1";
+    syncWrapperFields();
+  });
+  document.getElementById("accTitle")?.addEventListener("input", guessWrapper);
   document.querySelectorAll("[data-action='close-account']").forEach((b) => b.addEventListener("click", () => closeModal("accountModal")));
   // The new-transaction modal is wired in the boot handler (guarded by
   // #newTxBtn). An unguarded copy here threw on pages without it and killed

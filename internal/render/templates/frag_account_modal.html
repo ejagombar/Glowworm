@@ -24,24 +24,6 @@
           <option value="savings">Savings</option>
         </select>
       </div>
-      <div class="field-row" id="accWrapperRow" hidden>
-        <label for="accWrapper">Tax wrapper</label>
-        <select class="field select" id="accWrapper">
-          <option value="">None</option>
-          <option value="isa">ISA</option>
-          <option value="lisa">Lifetime ISA</option>
-          <option value="junior_isa">Junior ISA</option>
-          <option value="pension">Personal pension or SIPP</option>
-          <option value="workplace_pension">Workplace pension</option>
-        </select>
-      </div>
-      <div class="field-row" id="accFlexibleRow" hidden>
-        <label class="switch-label" for="accFlexible">
-          <span>Flexible ISA</span>
-          <input type="checkbox" id="accFlexible" />
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-      </div>
       <div class="field-row">
         <div class="label-row">
           <label for="accOpening" id="accOpeningLabel">Opening balance</label>
@@ -81,6 +63,27 @@
           <input class="field" id="accBic" autocomplete="off" type="text" placeholder="NWBKGB2L" />
         </div>
       </div>
+      <details class="account-advanced" id="accAdvanced" hidden>
+        <summary>Advanced <svg class="icon"><use href="#i-chevron-down"/></svg></summary>
+        <div class="field-row">
+          <label for="accWrapper">Tax wrapper</label>
+          <select class="field select" id="accWrapper">
+            <option value="">None</option>
+            <option value="isa">ISA</option>
+            <option value="lisa">Lifetime ISA</option>
+            <option value="junior_isa">Junior ISA</option>
+            <option value="pension">Personal pension or SIPP</option>
+            <option value="workplace_pension">Workplace pension</option>
+          </select>
+        </div>
+        <div class="field-row" id="accFlexibleRow" hidden>
+          <label class="switch-label" for="accFlexible">
+            <span>Flexible ISA</span>
+            <input type="checkbox" id="accFlexible" />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+      </details>
       <div class="account-danger" id="accDangerZone" hidden>
         <button class="btn btn-ghost btn-xs danger-text" type="button" id="accDeleteBtn">Delete account</button>
         <span class="field-hint">Removes it and its transactions. You can restore it from Deleted accounts.</span>
