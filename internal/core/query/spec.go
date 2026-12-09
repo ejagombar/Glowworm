@@ -49,6 +49,13 @@ type Spec struct {
 	Project *SpecProjection `json:"project,omitempty"`
 	// Targets are reference lines across a line or bar chart.
 	Targets []SpecTarget `json:"targets,omitempty"`
+	// Of is the shape a number or table widget is worked out from when its
+	// query was written for a percentage bar or progress widget
+	// ("percent_bar" or "progress"): the number shows the share used, the
+	// table each part with its share. Switching a widget's type sets it.
+	Of string `json:"of,omitempty"`
+	// HideKey draws a percentage bar without the list of parts under it.
+	HideKey bool `json:"hide_key,omitempty"`
 
 	extra *resolved // what Targets and the projection's queries said
 }
@@ -188,6 +195,19 @@ func (sp *Spec) label(col string) string {
 	return col
 }
 
+// heading is a column's label for a table header: a column without one is
+// named in words ("paid_in_minor" is "Paid in").
+func (sp *Spec) heading(col string) string {
+	if c, ok := sp.Columns[col]; ok && c.Label != "" {
+		return c.Label
+	}
+	h := strings.TrimSpace(strings.ReplaceAll(strings.TrimSuffix(col, "_minor"), "_", " "))
+	if h == "" || strings.ContainsAny(h, "()*,") {
+		return col
+	}
+	return strings.ToUpper(h[:1]) + h[1:]
+}
+
 // RunSpec runs the widget's query over win and shapes the result for its
 // type. A number widget's caption gains the period it covers when the query
 // follows the selected range.
@@ -272,6 +292,12 @@ func shapeSpec(sp *Spec, typ string, win *TimeWindow, res *QueryResult, cur stri
 	if len(sp.Targets) > 0 && typ != "bar" && typ != "line" {
 		return nil, fmt.Errorf("only line and bar charts can show target lines")
 	}
+	if (typ == "number" || typ == "table") && (sp.Of == "percent_bar" || sp.Of == "progress") {
+		if sp.Project != nil {
+			return nil, fmt.Errorf("a projection needs a time series, not parts of a whole")
+		}
+		return shapeFromParts(w, sp, typ, res, cur)
+	}
 	switch typ {
 	case "number":
 		if sp.Project != nil {
@@ -326,7 +352,7 @@ func shapeSpec(sp *Spec, typ string, win *TimeWindow, res *QueryResult, cur stri
 	case "table":
 		cols := make([]string, len(res.Columns))
 		for j, c := range res.Columns {
-			cols[j] = sp.label(c)
+			cols[j] = sp.heading(c)
 		}
 		rows := [][]string{}
 		for _, row := range res.Rows {
