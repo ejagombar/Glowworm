@@ -50,4 +50,3 @@ func TestNumberAndTableFromParts(t *testing.T) {
 		t.Errorf("bar only: %s", got)
 	}
 }
-
