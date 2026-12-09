@@ -1392,7 +1392,7 @@ func widgetCardHTML(w *widgets.Widget) string {
 		}
 	default:
 		typ := w.Type
-		if typ != "pie" && typ != "line" && typ != "bar" {
+		if typ != "pie" && typ != "line" && typ != "bar" && typ != "progress" && typ != "percent_bar" {
 			typ = "bar"
 		}
 		if typ == "pie" {

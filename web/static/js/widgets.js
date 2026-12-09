@@ -78,6 +78,7 @@ function widgetIsEmpty(type, data) {
     case "transactions": return !(data.transactions || []).length;
     case "pie": return !(data.values || []).some((v) => Number(v) > 0);
     case "progress": return !(data.items || []).length;
+    case "percent_bar": return !(data.items || []).length;
     default: return !toSeries(data).series.some((s) => (s.values || []).some((v) => Number(v)));
   }
 }
@@ -366,6 +367,32 @@ function progressHTML(data) {
       + `<div class="pw-fill" style="width:${Math.min(pct, 1) * 100}%;background:${color}"></div></div>`
       + `<div class="progress-pct">${Math.round(pct * 100)}%</div></div>`;
   }).join("")}${data.caption ? `<div class="num-caption">${esc(data.caption)}</div>` : ""}</div>`;
+}
+
+// A percentage bar: one bar split into parts of a whole (the total, when
+// the query gives one, else the parts' sum), what's left of the total
+// shown empty, and a key with each part's value and share.
+function percentBarHTML(data) {
+  const items = data.items || [];
+  const pct = (x) => {
+    const p = (Number(x) || 0) * 100;
+    return (p > 0 && p < 1 ? "<1" : Math.round(p)) + "%";
+  };
+  const head = data.total_text
+    ? `<span class="pbar-used">${esc(data.used_text)}</span> <span class="muted">of ${esc(data.total_text)}</span>`
+      + `<span class="pbar-pct${data.over_text ? " neg" : ""}">${pct(data.used_share)}</span>`
+    : `<span class="pbar-used">${esc(data.used_text)}</span>`;
+  const segs = items.filter((it) => Number(it.share) > 0).map((it) =>
+    `<div class="pbar-seg" style="flex-grow:${Number(it.share)};background:${esc(it.color || WIDGET_COLORS[0])}" title="${esc(it.label)}: ${esc(it.value_text)}"></div>`).join("");
+  const left = Number(data.left_share) > 0 ? `<div class="pbar-seg pbar-left" style="flex-grow:${Number(data.left_share)}"></div>` : "";
+  const key = items.map((it) =>
+    `<li><span class="pbar-swatch" style="background:${esc(it.color || WIDGET_COLORS[0])}"></span><span class="pbar-label">${esc(it.label)}</span>`
+    + `<span class="pbar-val">${esc(it.value_text)}</span><span class="pbar-share">${pct(it.share)}</span></li>`).join("")
+    + (data.left_text ? `<li class="muted"><span class="pbar-swatch pbar-left"></span><span class="pbar-label">Left</span><span class="pbar-val">${esc(data.left_text)}</span><span class="pbar-share">${pct(data.left_share)}</span></li>` : "")
+    + (data.over_text ? `<li class="neg"><span class="pbar-swatch"></span><span class="pbar-label">Over</span><span class="pbar-val">${esc(data.over_text)}</span><span class="pbar-share"></span></li>` : "");
+  return `<div class="pbar-widget"><div class="pbar-head">${head}</div>`
+    + `<div class="pbar-track" role="img" aria-label="${esc(items.map((it) => `${it.label} ${it.value_text}`).join(", "))}">${segs}${left}</div>`
+    + `<ul class="pbar-legend">${key}</ul>${data.caption ? `<div class="num-caption">${esc(data.caption)}</div>` : ""}</div>`;
 }
 
 function lineChartSVG(data, width = 640, height = 260, view = null) {
@@ -704,6 +731,10 @@ function redrawChartHost(host) {
     host.innerHTML = progressHTML(data);
     return;
   }
+  if (type === "percent_bar") {
+    host.innerHTML = percentBarHTML(data);
+    return;
+  }
   if (type === "pie") {
     const rendered = pieChartSVG(data);
     host.innerHTML = rendered.svg;
@@ -965,6 +996,7 @@ function widgetBody(widget) {
     return `<div class="pie-wrap"><div class="pie-chart">${rendered.svg}</div>${rendered.legend}</div>`;
   }
   if (t === "progress") return progressHTML(data);
+  if (t === "percent_bar") return percentBarHTML(data);
   if (t === "line") return `<div class="chart-host" data-chart-type="line" data-chart-data="${esc(JSON.stringify(data))}">${lineChartSVG(data)}</div>`;
   return `<div class="chart-host" data-chart-type="bar" data-chart-data="${esc(JSON.stringify(data))}">${barChartSVG(data)}</div>`;
 }
@@ -1031,6 +1063,22 @@ function ensureWidgetStyles() {
     .pw-track { height: 8px; border-radius: 4px; background: var(--chart-grid); overflow: hidden; }
     .pw-fill { height: 100%; border-radius: 4px; transition: width 0.3s; }
     .progress-pct { font-size: 11.5px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .pbar-widget { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 4px; overflow-y: auto; max-height: 100%; }
+    .pbar-head { display: flex; align-items: baseline; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .pbar-used { font-size: 20px; font-weight: 600; color: var(--text); font-family: var(--mono); letter-spacing: -0.01em; }
+    .pbar-pct { margin-left: auto; font-weight: 600; color: var(--text-2); }
+    .pbar-pct.neg { color: var(--danger); }
+    .pbar-track { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; background: var(--chart-grid); }
+    .pbar-seg { min-width: 3px; flex-basis: 0; }
+    .pbar-left { background: var(--chart-grid); }
+    .pbar-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
+    .pbar-legend li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .pbar-swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+    .pbar-swatch.pbar-left { border: 1px solid var(--line-2); }
+    .pbar-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+    .pbar-val { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--text); }
+    .pbar-share { width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+    .pbar-legend li.neg .pbar-label, .pbar-legend li.neg .pbar-val { color: var(--danger); }
   `;
   document.head.appendChild(style);
 }

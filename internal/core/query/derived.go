@@ -32,13 +32,20 @@ type derivedTable struct {
 	columns []string // "name TYPE"
 	// filterable are the columns rows() can narrow by, by index.
 	filterable map[int]bool
-	rows       func(b *ledger.Book, f filters) [][]vtab.Value
+	// window are columns whose comparisons choose the rows' span rather
+	// than filter them (start_date and end_date of a performance table):
+	// rows() reads them, and SQLite doesn't check rows against them.
+	window map[int]bool
+	rows   func(b *ledger.Book, f filters) [][]vtab.Value
 }
 
 var derivedTables = map[string]*derivedTable{
-	"account_periods": accountPeriods,
-	"account_status":  accountStatus,
-	"holdings":        holdingsTable,
+	"account_periods":     accountPeriods,
+	"account_status":      accountStatus,
+	"holdings":            holdingsTable,
+	"account_performance": accountPerformance,
+	"holding_performance": holdingPerformance,
+	"uk_rules":            ukRulesTable,
 }
 
 // filters are the constraints SQLite passed down: col -> op -> value. SQLite
@@ -174,7 +181,7 @@ func (v *derivedVTable) BestIndex(info *vtab.IndexInfo) error {
 	cost := 1e6
 	for i := range info.Constraints {
 		c := &info.Constraints[i]
-		if !c.Usable || !v.t.filterable[c.Column] {
+		if !c.Usable || (!v.t.filterable[c.Column] && !v.t.window[c.Column]) {
 			continue
 		}
 		switch c.Op {
@@ -182,6 +189,7 @@ func (v *derivedVTable) BestIndex(info *vtab.IndexInfo) error {
 		default:
 			continue
 		}
+		c.Omit = v.t.window[c.Column]
 		c.ArgIndex = n
 		n++
 		parts = append(parts, fmt.Sprintf("%d:%d", c.Column, c.Op))
@@ -305,7 +313,7 @@ var accountStatus = &derivedTable{
 var holdingsTable = &derivedTable{
 	columns: []string{"account_id TEXT", "account TEXT", "currency TEXT", "instrument_id TEXT", "instrument TEXT",
 		"isin TEXT", "ticker TEXT", "quantity REAL", "cost_minor INTEGER", "value_minor INTEGER", "price TEXT",
-		"price_date TEXT", "gain_minor INTEGER", "dividends_minor INTEGER", "since TEXT"},
+		"price_date TEXT", "gain_minor INTEGER", "dividends_minor INTEGER", "since TEXT", "dividends_12m_minor INTEGER"},
 	filterable: map[int]bool{0: true},
 	rows: func(b *ledger.Book, f filters) [][]vtab.Value {
 		var out [][]vtab.Value
@@ -326,7 +334,97 @@ var holdingsTable = &derivedTable{
 					gain = g
 				}
 				out = append(out, []vtab.Value{a.ID, a.Name, a.Currency, in.ID, in.Name, in.ISIN, in.Ticker,
-					ledger.Units(h.Quantity), cost, value, price, priceDate, gain, h.Dividends, h.Since})
+					ledger.Units(h.Quantity), cost, value, price, priceDate, gain, h.Dividends, h.Since,
+					b.DividendsBetween(a, in.ID, ledger.YearBefore(b.Today), b.Today)})
+			}
+		}
+		return out
+	},
+}
+
+// windowOf is the span a performance table's rows cover: from the
+// comparisons on its start_date and end_date columns (either may give
+// either end, as BETWEEN on one column does), "" for an open end.
+func windowOf(f filters, startCol, endCol int) (from, to string) {
+	from, to = f.lowest(startCol), f.highest(endCol)
+	if from == "" {
+		from = f.lowest(endCol)
+	}
+	if to == "" {
+		to = f.highest(startCol)
+	}
+	return from, to
+}
+
+// rateValue is a rate for a row: NULL when it isn't known.
+func rateValue(r float64, ok bool) vtab.Value {
+	if !ok {
+		return nil
+	}
+	return r
+}
+
+// account_performance: each savings account's money-weighted return over
+// a span the query chooses with start_date and end_date (its whole life
+// to today when it doesn't), one row each.
+var accountPerformance = &derivedTable{
+	columns: []string{"account_id TEXT", "account TEXT", "currency TEXT", "start_date TEXT", "end_date TEXT",
+		"opening_minor INTEGER", "closing_minor INTEGER", "paid_in_minor INTEGER", "returns_minor INTEGER",
+		"rate REAL", "annual_rate REAL"},
+	filterable: map[int]bool{0: true, 1: true},
+	window:     map[int]bool{3: true, 4: true},
+	rows: func(b *ledger.Book, f filters) [][]vtab.Value {
+		from, to := windowOf(f, 3, 4)
+		var out [][]vtab.Value
+		for _, a := range b.Accounts {
+			if a.Type != "savings" {
+				continue
+			}
+			if id, ok := f.eq(0); ok && id != a.ID {
+				continue
+			}
+			if n, ok := f.eq(1); ok && n != a.Name {
+				continue
+			}
+			p, ok := b.AccountPerformance(a, from, to)
+			if !ok {
+				continue
+			}
+			out = append(out, []vtab.Value{a.ID, a.Name, a.Currency, p.Start, p.End, p.Opening, p.Closing,
+				p.PaidIn, p.Returns, rateValue(p.Rate, p.RateKnown), rateValue(p.AnnualRate, p.AnnualKnown)})
+		}
+		return out
+	},
+}
+
+// holding_performance: each investment's money-weighted return in each
+// savings account over a span the query chooses, as account_performance.
+var holdingPerformance = &derivedTable{
+	columns: []string{"account_id TEXT", "account TEXT", "currency TEXT", "instrument_id TEXT", "instrument TEXT",
+		"isin TEXT", "ticker TEXT", "start_date TEXT", "end_date TEXT", "opening_minor INTEGER", "closing_minor INTEGER",
+		"paid_in_minor INTEGER", "dividends_minor INTEGER", "returns_minor INTEGER", "rate REAL", "annual_rate REAL"},
+	filterable: map[int]bool{0: true, 3: true},
+	window:     map[int]bool{7: true, 8: true},
+	rows: func(b *ledger.Book, f filters) [][]vtab.Value {
+		from, to := windowOf(f, 7, 8)
+		var out [][]vtab.Value
+		for _, a := range b.Accounts {
+			if id, ok := f.eq(0); ok && id != a.ID {
+				continue
+			}
+			for _, ip := range b.HoldingPerformances(a, from, to) {
+				in, p := ip.Instrument, ip.Performance
+				if id, ok := f.eq(3); ok && id != in.ID {
+					continue
+				}
+				var opening, closing, returns vtab.Value = p.Opening, p.Closing, p.Returns
+				if !p.ValuesKnown {
+					// A value it had isn't known (no price), so neither is what it made.
+					opening, closing, returns = nil, nil, nil
+				}
+				out = append(out, []vtab.Value{a.ID, a.Name, a.Currency, in.ID, in.Name, in.ISIN, in.Ticker,
+					p.Start, p.End, opening, closing, p.PaidIn, p.Dividends, returns,
+					rateValue(p.Rate, p.RateKnown), rateValue(p.AnnualRate, p.AnnualKnown)})
 			}
 		}
 		return out

@@ -1015,10 +1015,11 @@ let confirmCallback = null;
 const WIDGET_CONVERSIONS = {
   bar: ["bar", "line", "table"],
   line: ["bar", "line", "table"],
-  pie: ["pie", "table"],
-  table: ["bar", "line", "pie", "table"],
+  pie: ["pie", "percent_bar", "table"],
+  table: ["bar", "line", "pie", "percent_bar", "table"],
   number: ["number"],
   progress: ["progress", "table"],
+  percent_bar: ["percent_bar", "pie", "table"],
   text: ["text"],
   transactions: ["transactions", "table"],
 };
@@ -1801,6 +1802,7 @@ function widgetBodyHTML(widget) {
   }
   if (window.widgetIsEmpty && widgetIsEmpty(widget.type, data)) return widgetEmptyHTML();
   if (widget.type === "progress" && window.progressHTML) return progressHTML(data);
+  if (widget.type === "percent_bar" && window.percentBarHTML) return percentBarHTML(data);
   if (widget.type === "number") {
     return `<div class="num-widget"><div class="num-value">${esc(data.value)}</div>
       ${data.caption ? `<div class="num-caption">${esc(data.caption)}</div>` : ""}</div>`;

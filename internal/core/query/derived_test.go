@@ -261,6 +261,10 @@ func TestHoldingsTable(t *testing.T) {
 			VALUES ('h1','sav','i1','2024-02-06','buy',250000000,-10000,'40','import','` + ts + `','` + ts + `')`,
 		`INSERT INTO instrument_prices (id, instrument_id, date, price, currency, source, created_at)
 			VALUES ('p1','i1','2024-03-01','44.5','GBP','manual','` + ts + `')`,
+		// One dividend a year and a day before today (2024-03-15), one inside the year.
+		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, instrument_id, dedupe_hash, created_at, updated_at) VALUES
+			('d1','sav','2023-03-15','Fund',111,'GBP','return','dividend','i1','hd1','` + ts + `','` + ts + `'),
+			('d2','sav','2024-03-10','Fund',250,'GBP','return','dividend','i1','hd2','` + ts + `','` + ts + `')`,
 	} {
 		if _, err := svc.DB.Exec(q); err != nil {
 			t.Fatal(err)
@@ -276,5 +280,17 @@ func TestHoldingsTable(t *testing.T) {
 	}
 	if got, want := strings.Join(cellsText(res.Rows[0]), " "), "ISA Fund FND 2.5 10000 11125 44.5 2024-03-01 1125"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+	res, err = svc.runQuery(`SELECT dividends_minor, dividends_12m_minor FROM holdings`)
+	if err != nil || len(res.Rows) != 1 || strings.Join(cellsText(res.Rows[0]), " ") != "361 250" {
+		t.Errorf("dividends: %v %v", res.Rows, err)
+	}
+	// Bought for 100.00, a 2.50 dividend back before the end, worth 111.25:
+	// a little over the simple 13.75%.
+	perf := `SELECT instrument, start_date, opening_minor, paid_in_minor, dividends_minor, closing_minor, returns_minor,
+		round(rate, 4) FROM holding_performance WHERE start_date >= :from AND end_date <= :to`
+	res, err = runReadonlyQuery(svc.DB, svc.today(), perf, svc.queryArgs(perf, nil)...)
+	if err != nil || len(res.Rows) != 1 || strings.Join(cellsText(res.Rows[0]), " ") != "Fund 2024-02-06 0 10000 250 11125 1375 0.1399" {
+		t.Errorf("holding performance: %v %v", res.Rows, err)
 	}
 }

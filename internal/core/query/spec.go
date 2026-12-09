@@ -306,6 +306,8 @@ func shapeSpec(sp *Spec, typ string, win *TimeWindow, res *QueryResult, cur stri
 		w.Data = d
 	case "progress":
 		return shapeProgress(w, sp, res, cur)
+	case "percent_bar":
+		return shapePercentBar(w, sp, res, cur)
 	case "pie":
 		if len(res.Columns) < 2 {
 			return nil, fmt.Errorf("a pie chart needs a label column and a value column")
@@ -536,12 +538,15 @@ func checkSpec(sp *Spec, typ string, res *QueryResult) error {
 	if typ == "transactions" || res == nil || len(res.Rows) == 0 {
 		return nil
 	}
-	first := 0
-	if typ == "bar" || typ == "line" || typ == "pie" || typ == "progress" || (typ == "number" && sp.Project != nil) {
+	first, last := 0, len(res.Columns)
+	if typ == "bar" || typ == "line" || typ == "pie" || typ == "progress" || typ == "percent_bar" || (typ == "number" && sp.Project != nil) {
 		first = 1
 	}
+	if typ == "percent_bar" {
+		last = min(last, 2) // a total shares the value's format
+	}
 	var missing []string
-	for j := first; j < len(res.Columns); j++ {
+	for j := first; j < last; j++ {
 		if _, ok := cellNumber(res.Rows[0][j]); ok && sp.format(res.Columns[j]) == "" {
 			missing = append(missing, res.Columns[j])
 		}

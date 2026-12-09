@@ -58,6 +58,7 @@ type agentWidgetSpec struct {
 type agentAction struct {
 	Action  string            `json:"action"`
 	SQL     string            `json:"sql"`
+	Name    string            `json:"name"` // read_reference
 	Text    string            `json:"text"`
 	Widgets []agentWidgetSpec `json:"widgets"`
 }
@@ -223,8 +224,41 @@ DATABASE (SQLite). Tables you may query:
   quantity in units, cost at average cost (NULL if unknown), value at the
   latest price (NULL with no price), price per unit in the account's
   currency and its date, gain = value - cost, dividends = dividends it paid
-  into the account, since = its first buy or recorded holding. A holding's
-  value is part of its account's balance, not added to it.
+  into the account, since = its first buy or recorded holding,
+  dividends_12m = dividends it paid in the last 365 days. A holding's
+  value is part of its account's balance, not added to it. Dividend yield =
+  dividends_12m / value; yield on cost = dividends_12m / cost.
+- account_performance(account_id, account, currency, start_date, end_date,
+  opening_minor, closing_minor, paid_in_minor, returns_minor, rate REAL,
+  annual_rate REAL): worked out by the app. Each savings account's return
+  over a span: opening/closing = its balance before the span and at its
+  end, paid_in = money put in less taken out, returns = closing - opening -
+  paid_in (growth, dividends and interest, less fees). rate = the
+  money-weighted return over the span (money paid in late counts for less
+  of it, so deposits never look like returns), annual_rate = that as a
+  yearly rate (NULL when nothing was invested). THE SPAN IS CHOSEN BY THE
+  WHERE CLAUSE: start_date >= X AND end_date <= Y (or = either way) makes
+  every row cover X..Y, clamped to the account's start and today, which
+  start_date/end_date then show; with no condition, each account's whole
+  life. Use :from/:to to follow the view period. One span per query: for
+  several (each year), UNION ALL one SELECT per span. Show rate for one
+  period and annual_rate to compare periods or accounts; an annual_rate
+  over a few weeks is not meaningful.
+- holding_performance(account_id, account, currency, instrument_id,
+  instrument, isin, ticker, start_date, end_date, opening_minor,
+  closing_minor, paid_in_minor, dividends_minor, returns_minor, rate,
+  annual_rate): the same per investment in each savings account, its span
+  chosen the same way: paid_in = buys less sells, dividends = its
+  dividends paid out to the account (part of its return), returns =
+  closing - opening - paid_in + dividends. Values and rates are NULL with
+  no price at an end. Investments held at any point in the span.
+- uk_rules(tax_year TEXT '2026/27', start_date, end_date, rule, amount_minor,
+  rate REAL, description): UK allowances and rates by tax year (6 April to
+  5 April), from the app's reference data: isa_allowance, lisa_allowance,
+  lisa_bonus_rate, pension_annual_allowance, pension_mpaa,
+  dividend_allowance, cgt_annual_exempt, personal_allowance and more
+  (SELECT DISTINCT rule, description to see them). Read the uk-savings
+  notes (REFERENCES) before using it.
 - instruments(id, name, isin, ticker): the investments.
 - holding_events(id, account_id, instrument_id, date, type TEXT
   'buy'|'sell'|'holding', quantity INTEGER [units x 100000000], amount_minor
@@ -406,6 +440,18 @@ EXAMPLE FINAL (spending split by category over time — stacked bars):
     "sql":"SELECT CASE :grain WHEN 'day' THEN t.date WHEN 'week' THEN date(t.date, 'weekday 0', '-6 days') ELSE strftime('%Y-%m', t.date) END AS period, COALESCE(c.name, 'Uncategorised') AS category, SUM(-t.amount_minor) AS spend FROM transactions t LEFT JOIN categories c ON c.id = t.category_id WHERE t.deleted_at IS NULL AND t.type = 'expense' AND t.date BETWEEN :from AND :to GROUP BY 1, 2 ORDER BY 1, 3 DESC",
     "columns":{"period":{"format":"text"},"category":{"format":"text"},"spend":{"label":"Spend","format":"money"}},"caption":"Spend per period by category, refunds netted off"}]}
 
+PERCENT BAR WIDGET — {"type":"percent_bar"}: ONE bar split into parts of
+a whole, with a key giving each part's value and share. Rows: label, value,
+optionally a total (the whole the bar stands for, the same on every row;
+what the parts don't use shows as "Left", more shows as "Over"), and
+optionally a colour ('#rrggbb'). Without a total the bar is the parts'
+sum. Use it for shares of a whole (savings by account, holdings by value)
+and for an allowance or limit shared out (the ISA allowance used by each
+ISA, with the allowance as the total). At most 12 rows. Format the value
+column (the total shares it). Example: ISA allowance used this tax year →
+  "sql":"SELECT p.account, SUM(p.deposits_minor) AS paid_in, y.amount_minor AS allowance FROM account_periods p JOIN uk_rules y ON y.rule = 'isa_allowance' AND date('now') BETWEEN y.start_date AND y.end_date WHERE p.grain = 'day' AND p.start_date BETWEEN y.start_date AND y.end_date AND p.account IN ('Stocks and shares ISA') GROUP BY p.account",
+  "columns":{"paid_in":{"format":"money"}}
+
 PROGRESS WIDGET — {"type":"progress"}: one bar per row showing a value
 against a target. Rows: label, value, target, and optionally a colour
 ('#rrggbb'). Use it for savings targets, budgets and limits; the target
@@ -569,6 +615,11 @@ valuation widget, which they record with one press:
   the account to that balance (for a debit or credit account, checked
   against its transactions) — never claim it is done.
 
+REFERENCES — notes on rules the data can't say, read on demand with
+{"action":"read_reference","name":"..."} (reading one doesn't use up a
+query). Read the one that fits before answering:
+{{REFERENCES}}
+
 PROTOCOL — every reply is ONE JSON object, no prose outside it:
 1. To fetch data: {"action":"run_query","sql":"SELECT ..."}
    - If a query errors, fix it and retry; if it returns 0 rows, do not conclude
@@ -584,7 +635,8 @@ PROTOCOL — every reply is ONE JSON object, no prose outside it:
    - "text": short, factual, impersonal. Quote amounts in major units:
      amount_minor / 100, so 11200 is £112.00 and 12840 is £128.40. Reference the numbers you actually found; never invent figures.
    - "widgets": 0-3 live query widgets as described under WIDGETS ARE LIVE
-     QUERIES, type one of number, bar, line, pie, table, transactions, text;
+     QUERIES, type one of number, bar, line, pie, table, progress,
+     percent_bar, transactions, text;
      or the group_rule / group_rules widgets under GROUPING (these have no sql),
      or a change or link_transfers widget under CHANGES, or a valuation
      widget under BALANCES.
@@ -597,7 +649,7 @@ Prefer at most 3 queries (range/coverage checks don't count).
 Resolve ambiguity yourself from the catalog; do not ask the user questions
 unless truly impossible. Never say there is no financial data without having
 run at least one query over the data's actual date coverage.`)
-	return b.String()
+	return strings.Replace(b.String(), "{{REFERENCES}}", referenceList(), 1)
 }
 
 func joinOrNone(list []string) string {
@@ -646,6 +698,7 @@ func (s *Service) askAgent(question string, history []Turn, win *TimeWindow, onS
 	emptyFinalFeedback := `Your final action had no content: "text" must be non-empty, or at least one valid widget must be present. Reply with the final JSON again.`
 	emptyFinalRetried := false
 	widgetRetries := 0
+	read := map[string]bool{}
 
 	for round := 0; round < agentMaxRounds; round++ {
 		callStart = time.Now()
@@ -696,6 +749,20 @@ func (s *Service) askAgent(question string, history []Turn, win *TimeWindow, onS
 			var resultJSON []byte
 			resultJSON, _ = json.Marshal(res)
 			msgs = append(msgs, ai.ChatMessage{Role: "user", Content: "TOOL RESULT: " + truncateChars(string(resultJSON), agentMaxTranscript)})
+		case "read_reference":
+			msgs = append(msgs, ai.ChatMessage{Role: "assistant", Content: resp})
+			text, rerr := readReference(act.Name)
+			if rerr != nil {
+				msgs = append(msgs, ai.ChatMessage{Role: "user", Content: "TOOL RESULT: error: " + rerr.Error()})
+				continue
+			}
+			if !read[act.Name] {
+				// Reading a note once doesn't use up a query.
+				read[act.Name] = true
+				round--
+			}
+			emit("Read the " + act.Name + " notes")
+			msgs = append(msgs, ai.ChatMessage{Role: "user", Content: "TOOL RESULT:\n" + text})
 		case "final":
 			lenient := widgetRetries >= agentWidgetRetries
 			ans, problems, ferr := s.finishAgent(act, steps, emit, win, lenient)

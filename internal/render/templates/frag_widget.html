@@ -37,6 +37,8 @@
 </table></div>
 {{else if eq $w.Type "progress"}}
 <div class="chart-host progress-host" data-chart-type="progress" data-chart-data="{{jsonAttr $w.DataJSON}}"></div>
+{{else if eq $w.Type "percent_bar"}}
+<div class="chart-host progress-host" data-chart-type="percent_bar" data-chart-data="{{jsonAttr $w.DataJSON}}"></div>
 {{else if eq $w.Type "pie"}}
 <div class="pie-wrap"><div class="pie-chart" data-chart-type="pie" data-chart-data="{{jsonAttr $w.DataJSON}}"></div></div>
 {{else if eq $w.Type "transactions"}}

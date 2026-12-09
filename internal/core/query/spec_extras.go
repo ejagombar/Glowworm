@@ -161,3 +161,64 @@ func shapeProgress(w *widgets.Widget, sp *Spec, res *QueryResult, cur string) (*
 	w.Data = map[string]any{"items": items, "caption": sp.Caption}
 	return w, nil
 }
+
+// shapePercentBar shapes a percentage bar: one bar split into rows of
+// label and value (optionally then a total, the whole the bar stands for,
+// and a colour). With a total, what the rows don't use of it is left;
+// without, the bar is the rows' sum.
+func shapePercentBar(w *widgets.Widget, sp *Spec, res *QueryResult, cur string) (*widgets.Widget, error) {
+	if len(res.Columns) < 2 {
+		return nil, fmt.Errorf("a percentage bar needs a label column and a value column (then optionally a total)")
+	}
+	format := sp.format(res.Columns[1])
+	var sum, total float64
+	hasTotal := false
+	type part struct {
+		label, text, color string
+		v                  float64
+	}
+	var parts []part
+	for i, row := range res.Rows {
+		if len(parts) >= 12 {
+			break
+		}
+		v, _ := cellNumber(row[1])
+		color := widgets.PaletteAt(i)
+		for _, c := range row[2:] {
+			if t := cellText(c); validHex(t) {
+				color = t
+			} else if n, ok := cellNumber(c); ok && !hasTotal {
+				total, hasTotal = n, true
+			}
+		}
+		parts = append(parts, part{cellText(row[0]), formatCell(row[1], format, cur), color, v})
+		if v > 0 {
+			sum += v
+		}
+	}
+	whole := sum
+	if hasTotal && total > 0 {
+		whole = total
+	}
+	items := []map[string]any{}
+	for _, p := range parts {
+		share := 0.0
+		if whole > 0 && p.v > 0 {
+			share = p.v / whole
+		}
+		items = append(items, map[string]any{"label": p.label, "value": p.v, "value_text": p.text, "share": share, "color": p.color})
+	}
+	d := map[string]any{"items": items, "caption": sp.Caption, "used_text": formatCell(sum, format, cur)}
+	if hasTotal && total > 0 {
+		d["total_text"] = formatCell(total, format, cur)
+		d["used_share"] = sum / total
+		switch {
+		case sum < total:
+			d["left_text"], d["left_share"] = formatCell(total-sum, format, cur), (total-sum)/total
+		case sum > total:
+			d["over_text"] = formatCell(sum-total, format, cur)
+		}
+	}
+	w.Data = d
+	return w, nil
+}

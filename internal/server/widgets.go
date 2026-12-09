@@ -28,7 +28,7 @@ func defaultSpanRows(t string) int {
 	switch t {
 	case "number", "text":
 		return 2
-	case "pie":
+	case "pie", "percent_bar":
 		return 3
 	default:
 		return 4
