@@ -378,7 +378,7 @@ function percentBarHTML(data) {
     const p = (Number(x) || 0) * 100;
     return (p > 0 && p < 1 ? "<1" : Math.round(p)) + "%";
   };
-  const head = data.total_text
+  const head = data.total_text && (data.left_text || data.over_text)
     ? `<span class="pbar-used">${esc(data.used_text)}</span> <span class="muted">of ${esc(data.total_text)}</span>`
       + `<span class="pbar-pct${data.over_text ? " neg" : ""}">${pct(data.used_share)}</span>`
     : `<span class="pbar-used">${esc(data.used_text)}</span>`;

@@ -25,7 +25,8 @@ func TestPerformance(t *testing.T) {
 			('flat','Flat ISA','savings','#000','GBP',1000000,'2026-01-01','` + ts + `','` + ts + `'),
 			('topped','Topped ISA','savings','#000','GBP',1000000,'2026-01-01','` + ts + `','` + ts + `'),
 			('empty','Empty','savings','#000','GBP',0,'2026-01-01','` + ts + `','` + ts + `')`,
-		`INSERT INTO instruments (id, name, isin, ticker, created_at, updated_at) VALUES ('fund','Fund','','','` + ts + `','` + ts + `')`,
+		`INSERT INTO instruments (id, name, isin, ticker, created_at, updated_at) VALUES ('fund','Fund','','','` + ts + `','` + ts + `'),
+			('nocost','No Cost','','','` + ts + `','` + ts + `')`,
 		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, instrument_id, dedupe_hash, created_at, updated_at) VALUES
 			('t1','topped','2026-07-02','Top up',1000000,'GBP','transfer','',NULL,'h1','` + ts + `','` + ts + `'),
 			('t2','flat','2026-07-01','Fund',2000,'GBP','return','dividend','fund','h2','` + ts + `','` + ts + `')`,
@@ -33,10 +34,12 @@ func TestPerformance(t *testing.T) {
 			('v1','flat',1100000,'2026-12-31','manual','` + ts + `','` + ts + `'),
 			('v2','topped',2100000,'2026-12-31','manual','` + ts + `','` + ts + `')`,
 		`INSERT INTO holding_events (id, account_id, instrument_id, date, type, quantity, amount_minor, price, source, created_at, updated_at) VALUES
-			('e1','flat','fund','2026-01-01','buy',` + strconv.FormatInt(10*unit, 10) + `,100000,'100','import','` + ts + `','` + ts + `')`,
+			('e1','flat','fund','2026-01-01','buy',` + strconv.FormatInt(10*unit, 10) + `,100000,'100','import','` + ts + `','` + ts + `'),
+			('e2','flat','nocost','2026-06-01','holding',` + strconv.FormatInt(5*unit, 10) + `,NULL,'','manual','` + ts + `','` + ts + `')`,
 		`INSERT INTO instrument_prices (id, instrument_id, date, price, currency, source, created_at) VALUES
 			('p1','fund','2026-07-01','105','GBP','manual','` + ts + `'),
-			('p2','fund','2026-12-31','110','GBP','manual','` + ts + `')`,
+			('p2','fund','2026-12-31','110','GBP','manual','` + ts + `'),
+			('p3','nocost','2026-12-31','2','GBP','manual','` + ts + `')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -83,6 +86,10 @@ func TestPerformance(t *testing.T) {
 	// Before its first recorded price, the buy's prices it: no change.
 	if p, ok = b.HoldingPerformance(b.Account("flat"), "fund", "2026-03-01", "2026-03-31"); !ok || !p.RateKnown || !near(p.Rate, 0, 1e-9) {
 		t.Errorf("fund in March = %+v", p)
+	}
+	// Recorded without a cost: worth £10, but what went in isn't known.
+	if p, ok = b.HoldingPerformance(b.Account("flat"), "nocost", "", ""); !ok || p.Closing != 1000 || !p.ValuesKnown || p.PaidInKnown || p.RateKnown {
+		t.Errorf("no cost = %+v", p)
 	}
 	// Before it was bought: nothing.
 	if _, ok = b.HoldingPerformance(b.Account("flat"), "fund", "2025-01-01", "2025-12-31"); ok {

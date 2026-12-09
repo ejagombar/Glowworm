@@ -24,9 +24,11 @@ type Performance struct {
 	Rate, AnnualRate float64
 	RateKnown        bool
 	AnnualKnown      bool
-	// ValuesKnown is whether Opening and Closing (so Returns) are known:
-	// an investment without a price on or before an end isn't valued.
-	ValuesKnown bool
+	// ValuesKnown is whether Opening and Closing are known: an investment
+	// without a price on or before an end isn't valued. PaidInKnown is
+	// whether PaidIn is: a holding recorded without a cost doesn't say
+	// what went in. Returns needs both.
+	ValuesKnown, PaidInKnown bool
 }
 
 // cashFlow is money into (negative) or out of (positive) what's measured,
@@ -60,7 +62,7 @@ func (b *Book) AccountPerformance(a *Account, from, to string) (Performance, boo
 		return Performance{}, false
 	}
 	// On the account's first day, what it held before is its opening balance.
-	p := Performance{Start: start, End: end, Opening: a.BalanceOn(prevDay(start)), Closing: a.BalanceOn(end), ValuesKnown: true}
+	p := Performance{Start: start, End: end, Opening: a.BalanceOn(prevDay(start)), Closing: a.BalanceOn(end), ValuesKnown: true, PaidInKnown: true}
 	s := dayNumber(start)
 	flows := []cashFlow{{0, -float64(p.Opening)}}
 	for _, d := range a.Days() {
@@ -102,7 +104,7 @@ func (b *Book) HoldingPerformance(a *Account, inst, from, to string) (Performanc
 	if !ok {
 		return Performance{}, false
 	}
-	p := Performance{Start: start, End: end, ValuesKnown: true}
+	p := Performance{Start: start, End: end, ValuesKnown: true, PaidInKnown: true}
 	first := b.holdingOn(a, inst, prevDay(start))
 	if first.Quantity > 0 {
 		p.Opening, p.ValuesKnown = first.Value, first.Valued
@@ -112,7 +114,7 @@ func (b *Book) HoldingPerformance(a *Account, inst, from, to string) (Performanc
 		p.Closing = last.Value
 		p.ValuesKnown = p.ValuesKnown && last.Valued
 	}
-	known := p.ValuesKnown // and, below, what was paid in
+	known := p.ValuesKnown
 	s := dayNumber(start)
 	var flows []cashFlow
 	if p.Opening != 0 {
@@ -142,14 +144,14 @@ func (b *Book) HoldingPerformance(a *Account, inst, from, to string) (Performanc
 			// what was put in.
 			before, after := b.holdingOn(a, inst, prevDay(d)), b.holdingOn(a, inst, d)
 			if (before.Quantity > 0 && !before.CostKnown) || (after.Quantity > 0 && !after.CostKnown) {
-				known = false
+				known, p.PaidInKnown = false, false
 			}
 			in = after.Cost - before.Cost
 			held = held || after.Quantity > 0
 		} else {
 			for _, e := range byDate[d] {
 				if !e.amount.Valid {
-					known = false
+					known, p.PaidInKnown = false, false
 				}
 				switch e.typ {
 				case "buy":

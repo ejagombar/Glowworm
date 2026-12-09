@@ -417,13 +417,17 @@ var holdingPerformance = &derivedTable{
 				if id, ok := f.eq(3); ok && id != in.ID {
 					continue
 				}
-				var opening, closing, returns vtab.Value = p.Opening, p.Closing, p.Returns
+				var opening, closing, paidIn, returns vtab.Value = p.Opening, p.Closing, p.PaidIn, p.Returns
 				if !p.ValuesKnown {
 					// A value it had isn't known (no price), so neither is what it made.
 					opening, closing, returns = nil, nil, nil
 				}
+				if !p.PaidInKnown {
+					// Recorded without a cost: what went in, so what it made, isn't known.
+					paidIn, returns = nil, nil
+				}
 				out = append(out, []vtab.Value{a.ID, a.Name, a.Currency, in.ID, in.Name, in.ISIN, in.Ticker,
-					p.Start, p.End, opening, closing, p.PaidIn, p.Dividends, returns,
+					p.Start, p.End, opening, closing, paidIn, p.Dividends, returns,
 					rateValue(p.Rate, p.RateKnown), rateValue(p.AnnualRate, p.AnnualKnown)})
 			}
 		}

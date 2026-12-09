@@ -208,6 +208,9 @@ DATABASE (SQLite). Tables you may query:
   period (SUM(closing_minor) GROUP BY period); flows add up over periods.
   Savings: returns = dividends + interest - fees + growth; paid in = the rest
   of the change (deposits - withdrawals + income - spend).
+  Dividends, interest or fees over time: SUM(dividends_minor) etc. from
+  here (every period is present, so months with none show as 0), not
+  from transactions.
   Filter dates with start_date/end_date (e.g. end_date >= :from AND
   start_date <= :to), not period, so the filter is applied early.
 - account_status(account_id, account, account_type, currency, balance_minor,
@@ -219,15 +222,20 @@ DATABASE (SQLite). Tables you may query:
   older than that and needs updating.
 - holdings(account_id, account, currency, instrument_id, instrument, isin,
   ticker, quantity REAL, cost_minor, value_minor, price, price_date,
-  gain_minor, dividends_minor, since): worked out by the app. The
+  gain_minor, dividends_minor, since, dividends_12m_minor): worked out by
+  the app. The
   investments each savings account holds today (stocks, ETFs, funds):
   quantity in units, cost at average cost (NULL if unknown), value at the
   latest price (NULL with no price), price per unit in the account's
   currency and its date, gain = value - cost, dividends = dividends it paid
   into the account, since = its first buy or recorded holding,
-  dividends_12m = dividends it paid in the last 365 days. A holding's
-  value is part of its account's balance, not added to it. Dividend yield =
-  dividends_12m / value; yield on cost = dividends_12m / cost.
+  dividends_12m_minor = dividends it paid in the last 365 days. A holding's
+  value is part of its account's balance, not added to it: the account's
+  cash (not invested) = account_status.balance_minor - SUM(value_minor) of
+  its holdings, so an account split by investment adds a "Cash" row for
+  it. Dividend yield =
+  dividends_12m_minor / value_minor; yield on cost = dividends_12m_minor /
+  cost_minor.
 - account_performance(account_id, account, currency, start_date, end_date,
   opening_minor, closing_minor, paid_in_minor, returns_minor, rate REAL,
   annual_rate REAL): worked out by the app. Each savings account's return
@@ -250,15 +258,18 @@ DATABASE (SQLite). Tables you may query:
   annual_rate): the same per investment in each savings account, its span
   chosen the same way: paid_in = buys less sells, dividends = its
   dividends paid out to the account (part of its return), returns =
-  closing - opening - paid_in + dividends. Values and rates are NULL with
-  no price at an end. Investments held at any point in the span.
+  closing - opening - paid_in + dividends. Values, returns and rates are
+  NULL with no price at an end; paid_in and returns are NULL for a holding
+  recorded without its cost. Investments held at any point in the span.
 - uk_rules(tax_year TEXT '2026/27', start_date, end_date, rule, amount_minor,
   rate REAL, description): UK allowances and rates by tax year (6 April to
   5 April), from the app's reference data: isa_allowance, lisa_allowance,
   lisa_bonus_rate, pension_annual_allowance, pension_mpaa,
   dividend_allowance, cgt_annual_exempt, personal_allowance and more
   (SELECT DISTINCT rule, description to see them). Read the uk-savings
-  notes (REFERENCES) before using it.
+  notes (REFERENCES) before using it. In widgets, pick the current tax
+  year with date('now') BETWEEN start_date AND end_date, NEVER a fixed
+  tax_year or dates, so the widget moves on each 6 April.
 - instruments(id, name, isin, ticker): the investments.
 - holding_events(id, account_id, instrument_id, date, type TEXT
   'buy'|'sell'|'holding', quantity INTEGER [units x 100000000], amount_minor
@@ -679,6 +690,10 @@ func (s *Service) askAgent(question string, history []Turn, win *TimeWindow, onS
 		first = block + "\n" + historyGuide + "\n\nQUESTION: " + question
 		capability = "query_agent_ctx" // logged apart, to compare token use
 	}
+	notes, noted := notesFor(question)
+	if notes != "" {
+		first = notes + first
+	}
 	msgs := []ai.ChatMessage{{Role: "user", Content: first}}
 	var callStart time.Time
 	logCall := func(usage *ai.Usage, err error) {
@@ -694,11 +709,15 @@ func (s *Service) askAgent(question string, history []Turn, win *TimeWindow, onS
 	if len(history) > 0 {
 		emit(fmt.Sprintf("Used %d earlier question%s as context", len(history), plural(len(history))))
 	}
+	read := map[string]bool{}
+	for _, n := range noted {
+		read[n] = true
+		emit("Read the " + n + " notes")
+	}
 	invalidFeedback := `Invalid reply. Respond with ONE JSON object only: {"action":"run_query","sql":"SELECT ..."} to run a query, or {"action":"final","text":"...","widgets":[]} to answer.`
 	emptyFinalFeedback := `Your final action had no content: "text" must be non-empty, or at least one valid widget must be present. Reply with the final JSON again.`
 	emptyFinalRetried := false
 	widgetRetries := 0
-	read := map[string]bool{}
 
 	for round := 0; round < agentMaxRounds; round++ {
 		callStart = time.Now()

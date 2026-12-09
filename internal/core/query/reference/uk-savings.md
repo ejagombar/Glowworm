@@ -31,8 +31,12 @@ counted as what, so the user can correct it.
 - `isa_allowance` (£20,000) is per person per tax year, shared by all their
   adult ISAs: cash, stocks and shares, Lifetime and innovative finance.
 - Money paid in uses it; growth, dividends, interest and the Lifetime ISA
-  bonus don't. Withdrawals don't give it back (except in a flexible ISA,
-  where money taken out can be put back in the same tax year).
+  bonus don't.
+- Withdrawals don't give it back: allowance used is the sum of payments
+  in (`deposits_minor`), NEVER deposits less withdrawals. The exception is a
+  flexible ISA, where money taken out can be paid back in the same tax
+  year without using more; the app can't tell which ISAs are flexible, so
+  count deposits and say so if there were withdrawals.
 - Transfers between ISAs, or from an earlier year's subscriptions, don't use
   it.
 - Unused allowance is lost on 5 April.

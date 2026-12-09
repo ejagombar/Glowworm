@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/csv"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,12 +26,16 @@ var referenceFS embed.FS
 // and its file.
 type reference struct {
 	name, about, file string
+	// when matches a question the note is sent with, without waiting to
+	// be asked for: smaller models don't reliably ask.
+	when *regexp.Regexp
 }
 
 var references = []reference{
 	{"uk-savings", "UK ISAs, Lifetime ISAs, pensions and savings tax: what counts towards each allowance, tax years, " +
 		"and how to work out money paid in from these tables (read it for any question about ISAs, pensions, " +
-		"allowances, tax years or tax on savings)", "reference/uk-savings.md"},
+		"allowances, tax years or tax on savings)", "reference/uk-savings.md",
+		regexp.MustCompile(`(?i)\b(isas?|lisa|lifetime isa|junior isa|pensions?|sipp|allowances?|tax[- ]years?|tax[- ]free|taxe?s?|taxed|cgt|capital gains|relief)\b`)},
 }
 
 // referenceList is the notes for the prompt, one line each.
@@ -40,6 +45,25 @@ func referenceList() string {
 		lines = append(lines, "- "+r.name+": "+r.about)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// notesFor are the notes a question needs, to send with it, and their
+// names.
+func notesFor(question string) (string, []string) {
+	var b strings.Builder
+	var names []string
+	for _, r := range references {
+		if r.when == nil || !r.when.MatchString(question) {
+			continue
+		}
+		text, err := readReference(r.name)
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "REFERENCE %s (already read for you):\n%s\n\n", r.name, text)
+		names = append(names, r.name)
+	}
+	return b.String(), names
 }
 
 // readReference is the note called name.
