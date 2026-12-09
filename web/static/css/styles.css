@@ -2295,7 +2295,13 @@ tr:has(+ .review-investment-row) td { border-bottom: 0; }
   .masthead .tabnav-item .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .masthead .tabnav-item { position: relative; }
   .masthead .tab-dot { position: absolute; top: 4px; left: calc(50% + 6px); min-width: 15px; height: 15px; font-size: 9.5px; }
-  .masthead .period-wrap { margin-left: auto; }
+  /* The date range takes what's left of the row, never pushing the
+     settings onto a row of their own; a long range shortens. */
+  .masthead .period-wrap { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+  .masthead .period-trigger { max-width: 100%; }
+  /* Its menu hangs from the masthead's right edge, within the screen. */
+  .masthead .period-wrap { position: static; }
+  .masthead .period-menu { top: calc(var(--masthead-row) - 6px); right: 10px; width: min(288px, calc(100% - 20px)); }
   .content { padding-top: 12px; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   .content:has(#view-queries.active) { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
   .app.shell .content:has(#view-queries.active) { overflow: hidden; }
@@ -2306,6 +2312,14 @@ tr:has(+ .review-investment-row) td { border-bottom: 0; }
      bottom, over the home indicator's strip (app.js, kb-bar). */
   html.kb-fit.kb-bar .content:has(#view-queries.active) { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
   .toast { bottom: calc(16px + env(safe-area-inset-bottom)); }
+
+  /* The narrowest phones keep the worm and drop its name, so the date
+     range and settings stay on the masthead's one row. */
+  @media (max-width: 359px) {
+    .masthead .brand-name { display: none; }
+    .masthead .brand { margin-right: 0; }
+    .masthead-actions { margin-left: 8px; }
+  }
 
   /* The filters right below say the same; the heading keeps its button. */
   #accountsTxSub { display: none; }
