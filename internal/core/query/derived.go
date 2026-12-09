@@ -239,7 +239,8 @@ func (c *derivedCursor) Close() error          { return nil }
 // account_periods: one row per account per period at each grain, from the
 // account's start to today, every period present so balances add up.
 // closing = opening + deposits - withdrawals + income - spend
-// + dividends + interest - fees + growth.
+// + dividends + interest - fees + growth, a savings account's growth spread
+// over the days between its recorded balances (ledger.Period).
 var accountPeriods = &derivedTable{
 	columns: []string{"grain TEXT", "period TEXT", "start_date TEXT", "end_date TEXT", "account_id TEXT",
 		"account TEXT", "account_type TEXT", "currency TEXT", "opening_minor INTEGER", "closing_minor INTEGER",

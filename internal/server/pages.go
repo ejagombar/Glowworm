@@ -731,7 +731,7 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 		sc := &savingsCard{accountCard: c, Card: c}
 		if acc := book.Account(c.ID); acc != nil {
 			a.fillStatus(sc, book, acc)
-			sc.ReturnsLine = summariseReturns(returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel))
+			sc.ReturnsLine = summariseReturns(returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel, book.Today))
 			sc.HoldingsLine = holdingsOf(book, acc, base.Currency).Line()
 		}
 		saving = append(saving, sc)
@@ -811,7 +811,7 @@ func (a *App) handleSavingsAccount(w http.ResponseWriter, r *http.Request) error
 	})
 	sc.Vals = vals
 	sc.Diffs = valuationDiffs(acc, vals, sc.Type, base.Currency)
-	sc.Returns = returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel)
+	sc.Returns = returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel, book.Today)
 	sc.Holdings = holdingsOf(book, acc, base.Currency)
 	return a.Render.Render(w, "savings_account", struct {
 		*viewBase

@@ -45,7 +45,7 @@ func (a *App) apiSavingsStatus(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		s := status{Due: st.Due, Text: balanceAge(st)}
-		if ret := returnsOf(st.Account, a.Settings.Get().Currency, from, to, label); ret != nil {
+		if ret := returnsOf(st.Account, a.Settings.Get().Currency, from, to, label, b.Today); ret != nil {
 			if s.ReturnsHTML, err = a.Render.FragmentHTML("savings-returns", ret); err != nil {
 				return err
 			}

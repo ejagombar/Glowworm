@@ -57,6 +57,19 @@ func TestChecks(t *testing.T) {
 	if _, ok := cur.CheckOn("2026-01-05"); ok {
 		t.Error("a check before any balance")
 	}
+	// A savings account's growth is spread over the days since the balance
+	// before (100 over the 59 to 1 Mar: 51 by 31 Jan); another account's
+	// divergence stays on the day it's found.
+	acc := b.Account("isa")
+	if _, g := acc.Between("2026-01-01", "2026-01-31"); g != 51 || acc.BalanceOn("2026-01-31") != 1051 {
+		t.Errorf("isa in Jan: growth %d, balance %d", g, acc.BalanceOn("2026-01-31"))
+	}
+	if _, g := cur.Between("2026-01-11", "2026-01-31"); g != 0 || cur.BalanceOn("2026-01-31") != 200 {
+		t.Errorf("cur in Jan: growth %d, balance %d", g, cur.BalanceOn("2026-01-31"))
+	}
+	if _, g := cur.Between("2026-02-01", "2026-02-01"); g != -10 {
+		t.Errorf("cur on 1 Feb: growth %d", g)
+	}
 }
 
 // A savings account's dividends, interest and fees (returns) are counted

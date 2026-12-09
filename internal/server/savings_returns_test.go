@@ -10,8 +10,8 @@ import (
 )
 
 // An account's returns are for the selected period: dividends, interest
-// and fees on the day they're paid, growth on the day a balance is
-// recorded, split by kind once the transactions show any.
+// and fees on the day they're paid, growth spread over the days between
+// recorded balances, split by kind once the transactions show any.
 func TestReturnsOfPeriod(t *testing.T) {
 	db, err := store.Open(t.TempDir() + "/t.db")
 	if err != nil {
@@ -52,35 +52,40 @@ func TestReturnsOfPeriod(t *testing.T) {
 		return strings.Join(got, "|")
 	}
 	isa := b.Account("isa")
-	// Growth: 105000 - 100000 - 1000 = 4000 on 1 Mar; 110000 - 105000 - 2000 = 3000 on 1 Apr.
+	// Growth: 105000 - 100000 - 1000 = 4000 over 1 Jan..1 Mar (59 days);
+	// 110000 - 105000 - 2000 = 3000 over 1 Mar..1 Apr (31 days).
 	for _, c := range []struct{ from, to, rows, note string }{
-		{"", "", "Dividends +£35.00|Growth +£70.00|Returns +£105.00", ""},
-		{"2026-03-05", "2026-11-30", "Dividends +£25.00|Growth +£30.00|Returns +£55.00",
-			"Growth is measured from the balance on 1 Mar 2026, before the period starts."},
+		{"", "", "Dividends +£35.00|Growth +£70.00|Returns +£105.00", "Growth up to the balance on 1 Apr 2026."},
+		// 3000 less the 3 days of it before 5 Mar (290).
+		{"2026-03-05", "2026-11-30", "Dividends +£25.00|Growth +£27.10|Returns +£52.10", "Growth up to the balance on 1 Apr 2026."},
 		{"2026-01-01", "2026-03-01", "Dividends +£10.00|Growth +£40.00|Returns +£50.00", ""},
+		// 30 of the 59 days (2 to 31 Jan): 2034.
+		{"2026-01-01", "2026-01-31", "Returns +£20.34", ""},
 		{"2026-04-05", "2026-11-30", "Dividends +£5.00|Growth £0.00|Returns +£5.00",
-			"No balance was recorded in this period, so there's no growth to show."},
+			"No balance recorded since 1 Apr 2026, so no growth yet."},
 	} {
-		r := returnsOf(isa, "GBP", c.from, c.to, "Period")
+		r := returnsOf(isa, "GBP", c.from, c.to, "Period", b.Today)
 		if r == nil || r.Period != "Period" || rows(r) != c.rows || r.Note != c.note {
 			t.Errorf("%s..%s: %+v, rows %q", c.from, c.to, r, rows(r))
 		}
 	}
-	if r := returnsOf(isa, "GBP", "2026-05-01", "2026-11-30", "Period"); r != nil {
+	if r := returnsOf(isa, "GBP", "2026-05-01", "2026-11-30", "Period", b.Today); r != nil {
 		t.Errorf("nothing earned or recorded, yet %+v", r)
 	}
 	// Nothing but growth: one row.
-	if c := returnsOf(b.Account("cash"), "GBP", "", "", "All time"); c == nil || rows(c) != "Returns +£10.00" {
+	if c := returnsOf(b.Account("cash"), "GBP", "", "", "All time", b.Today); c == nil || rows(c) != "Returns +£10.00" {
 		t.Errorf("cash returns = %+v", c)
 	}
-	// The period tables widgets use agree.
+	// The period tables widgets use agree, and the balance grows day by day.
 	var growth int64
-	for _, p := range isa.Periods("month", "2026-03-05", "2026-11-30", b.Today) {
-		if p.Start >= "2026-03-05" {
-			growth += p.Growth
-		}
+	for _, p := range isa.Periods("day", "2026-03-05", "2026-11-30", b.Today) {
+		growth += p.Growth
 	}
-	if growth != 3000 {
-		t.Errorf("account_periods growth from April = %d", growth)
+	if growth != 2710 {
+		t.Errorf("account_periods growth from 5 Mar = %d", growth)
+	}
+	// 15 Mar: 105000 + 2000 dividend + 14/31 of 3000 (1355).
+	if bal := isa.BalanceOn("2026-03-15"); bal != 108355 {
+		t.Errorf("balance on 15 Mar = %d", bal)
 	}
 }

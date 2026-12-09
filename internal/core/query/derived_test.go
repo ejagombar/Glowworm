@@ -62,9 +62,10 @@ func TestAccountPeriodsMonthly(t *testing.T) {
 		"Current 2024-01 50000 250000 0 0 200000 0 0",
 		"Current 2024-02 250000 227000 0 20000 0 3000 0",
 		"Current 2024-03 227000 227000 0 0 0 0 0",
-		"ISA 2024-01 100000 100000 0 0 0 0 0",
-		"ISA 2024-02 100000 120000 20000 0 0 0 0",
-		"ISA 2024-03 120000 121000 0 0 0 0 1000",
+		// The 1000 growth v3 shows is spread over the 51 days since v1.
+		"ISA 2024-01 100000 100412 0 0 0 0 412",
+		"ISA 2024-02 100412 120980 20000 0 0 0 568",
+		"ISA 2024-03 120980 121000 0 0 0 0 20",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -72,7 +73,8 @@ func TestAccountPeriodsMonthly(t *testing.T) {
 }
 
 // Every day's closing balance is what balances.Account says, and the rows
-// add up.
+// add up; between a savings account's recorded balances, its growth is
+// spread over the days, so it's ahead of the transactions alone.
 func TestAccountPeriodsMatchBalances(t *testing.T) {
 	svc := seedPeriodsData(t)
 	res, err := svc.runQuery(`SELECT account_id, period, closing_minor,
@@ -95,7 +97,11 @@ func TestAccountPeriodsMatchBalances(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if int64(closing) != want {
+		if spreading := id == "sav" && day > "2024-01-10" && day < "2024-03-01"; spreading {
+			if int64(closing) <= want {
+				t.Errorf("%s %s: closing %v, no growth over %d", id, day, closing, want)
+			}
+		} else if int64(closing) != want {
 			t.Errorf("%s %s: closing %v, balances says %d", id, day, closing, want)
 		}
 	}

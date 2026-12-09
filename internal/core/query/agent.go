@@ -196,7 +196,9 @@ DATABASE (SQLite). Tables you may query:
   deposits/withdrawals = transfers in/out (money the user moved, both
   positive); income and spend are net of refunds; growth = the change no
   transaction explains (market growth, and interest or dividends not
-  imported, from recorded balances). dividends, interest and fees are the
+  imported, from recorded balances); a savings account's is spread evenly
+  over the days between its recorded balances, other accounts' falls on
+  the day a balance is recorded. dividends, interest and fees are the
   account's returns (type 'return'), apart from income and spend.
   closing = opening + deposits - withdrawals + income - spend
   + dividends + interest - fees + growth.

@@ -84,9 +84,8 @@ func returnsTitle(c ledger.Check, currency, since string) string {
 // beyond the money moved in and out, as its page's table shows it: split
 // into dividends, interest, fees and growth when its transactions say any
 // of the first three. Dividends, interest and fees count on the day
-// they're paid; growth on the day a balance is recorded, so it's measured
-// from the balance before, which may be before the period starts (Note
-// says so).
+// they're paid; growth is spread evenly over the days between recorded
+// balances, so it's only known up to the latest (Note says so).
 type savingsReturns struct {
 	Period string       `json:"period"`
 	Rows   []returnsRow `json:"rows,omitempty"`
@@ -112,27 +111,35 @@ type returnsSpan struct {
 }
 
 // returnsOf is acc's returns from..to ("" for an open end), period being
-// how the period's named; nil when nothing was earned or recorded in it.
-func returnsOf(acc *ledger.Account, currency, from, to, period string) *savingsReturns {
+// how the period's named; nil when nothing was earned in it and no
+// recorded balance measures its growth.
+func returnsOf(acc *ledger.Account, currency, from, to, period, today string) *savingsReturns {
 	if acc == nil {
 		return nil
 	}
+	end := to
+	if end == "" || end > today {
+		end = today
+	}
 	flows, growth := acc.Between(from, to)
-	var measured []ledger.Check
+	// Growth is measured on the days between a balance and the one before.
+	measured := false
 	for _, c := range acc.Checks() {
-		if !c.Start && (from == "" || c.Date >= from) && (to == "" || c.Date <= to) {
-			measured = append(measured, c)
+		if !c.Start && (from == "" || c.Date >= from) && c.Since < end {
+			measured = true
 		}
 	}
-	if len(measured) == 0 && flows.Dividends == 0 && flows.Interest == 0 && flows.Fees == 0 {
+	if !measured && flows.Dividends == 0 && flows.Interest == 0 && flows.Fees == 0 {
 		return nil
 	}
 	r := &savingsReturns{Period: period, Rows: returnsRows([]returnsSpan{{flows, growth}}, currency)}
-	switch {
-	case len(measured) == 0:
-		r.Note = "No balance was recorded in this period, so there's no growth to show."
-	case from != "" && measured[0].Since != "" && measured[0].Since < from:
-		r.Note = "Growth is measured from the balance on " + shortDate(measured[0].Since) + ", before the period starts."
+	switch last := acc.LastValued(); {
+	case !measured && last != "":
+		r.Note = "No balance recorded since " + shortDate(last) + ", so no growth yet."
+	case !measured:
+		r.Note = "No balance recorded yet, so no growth."
+	case last < end:
+		r.Note = "Growth up to the balance on " + shortDate(last) + "."
 	}
 	return r
 }

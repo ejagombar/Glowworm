@@ -55,8 +55,10 @@ type Account struct {
 	firstFlow, lastFlow   string
 	firstValue, lastValue string
 
-	days []Day // computed once, on first use
-	done bool
+	days       []Day    // computed once, on first use
+	spreads    []spread // a savings account's growth, spread over its days
+	spreadDays map[string]bool
+	done       bool
 
 	events    map[string][]holdingEvent // by instrument, oldest first
 	dividends map[string][]dividend     // by instrument
@@ -94,7 +96,9 @@ func (f Flows) Earned() int64 { return f.Dividends + f.Interest - f.Fees }
 
 // Day is a day on which something happened to an account: the balance
 // before and after, and why. Growth is what a recorded balance added over
-// what the transactions say (interest, returns).
+// what the transactions say (interest, returns), all on the day it's
+// recorded; Periods, Between and BalanceOn spread a savings account's
+// evenly over the days since the balance before (see spread).
 type Day struct {
 	Date             string
 	Opening, Closing int64
@@ -103,7 +107,9 @@ type Day struct {
 }
 
 // Period is an account over one period of a grain. Closing = Opening +
-// Flows.Net() + Growth.
+// Flows.Net() + Growth. A savings account's growth is spread evenly over
+// the days between its recorded balances, so a period between two has its
+// share; dividends, interest and fees count on the day they're paid.
 type Period struct {
 	Grain, Label, Start, End string
 	Opening, Closing         int64
@@ -300,6 +306,11 @@ func (a *Account) Days() []Day {
 		bal := opening
 		seenValue := false
 		var rebase int64
+		since := ""
+		if validDay(a.OpeningDate) {
+			since = a.OpeningDate
+		}
+		a.spreads, a.spreadDays = nil, map[string]bool{}
 		for _, d := range order {
 			day := Day{Date: d, Opening: bal}
 			if seenValue || a.OpeningDate == "" || d > a.OpeningDate {
@@ -312,9 +323,15 @@ func (a *Account) Days() []Day {
 					rebase = drift
 				} else {
 					day.Growth = drift
+					if drift != 0 && a.Type == "savings" && since != "" && since < d {
+						a.spreads = append(a.spreads, spread{after: since, to: d, afterDay: dayNumber(since),
+							days: daysBetween(since, d), amount: drift})
+						a.spreadDays[d] = true
+					}
 				}
 				closing = v
 				seenValue = true
+				since = d
 			}
 			day.Closing = closing
 			bal = closing
@@ -396,16 +413,99 @@ func (a *Account) FlowsAfter(date string) Flows {
 }
 
 // Between sums the account's counted transactions and the growth its
-// recorded balances show on the days from..to ("" for an open end). Growth
-// falls on the day a balance is recorded, as in Periods.
+// recorded balances show on the days from..to ("" for an open end), as
+// Periods counts them.
 func (a *Account) Between(from, to string) (f Flows, growth int64) {
 	for _, d := range a.Days() {
 		if (from == "" || d.Date >= from) && (to == "" || d.Date <= to) {
 			f.Add(d.Flows)
-			growth += d.Growth
+			growth += a.lump(d)
 		}
 	}
-	return f, growth
+	return f, growth + a.spreadIn(from, to)
+}
+
+// spread is growth a recorded balance showed, over the days after the
+// balance before it, up to and including its own. An account's spreads
+// are in order and don't overlap.
+type spread struct {
+	after, to      string
+	afterDay, days int // afterDay as dayNumber has it
+	amount         int64
+}
+
+// through is how much of s had accrued by the end of date (day being its
+// dayNumber): none before it starts, all of it from its last day, else a
+// share by days, rounded.
+func (s spread) through(date string, day int) int64 {
+	switch {
+	case date <= s.after:
+		return 0
+	case date >= s.to || s.days <= 0:
+		return s.amount
+	}
+	return int64(math.Round(float64(s.amount) * float64(day-s.afterDay) / float64(s.days)))
+}
+
+// lump is the growth d counts on its own day: all of it, unless it's
+// spread.
+func (a *Account) lump(d Day) int64 {
+	if a.spreadDays[d.Date] {
+		return 0
+	}
+	return d.Growth
+}
+
+// pending is the spread growth accrued by the end of date that the
+// balance its spread ends on, still to come, hasn't yet counted.
+func (a *Account) pending(date string) int64 {
+	i := sort.Search(len(a.spreads), func(i int) bool { return a.spreads[i].to > date })
+	if i == len(a.spreads) || a.spreads[i].after >= date {
+		return 0
+	}
+	return a.spreads[i].through(date, dayNumber(date))
+}
+
+// spreadIn is the spread growth that accrued on the days from..to (""
+// for an open end).
+func (a *Account) spreadIn(from, to string) int64 {
+	if len(a.spreads) == 0 {
+		return 0
+	}
+	i := 0
+	before, beforeDay := "", 0
+	if from != "" {
+		i = sort.Search(len(a.spreads), func(i int) bool { return a.spreads[i].to >= from })
+		before = prevDay(from)
+		beforeDay = dayNumber(before)
+	}
+	toDay := 0
+	if to != "" {
+		toDay = dayNumber(to)
+	}
+	var n int64
+	for ; i < len(a.spreads) && (to == "" || a.spreads[i].after < to); i++ {
+		s := a.spreads[i]
+		hi := s.amount
+		if to != "" {
+			hi = s.through(to, toDay)
+		}
+		if before != "" {
+			hi -= s.through(before, beforeDay)
+		}
+		n += hi
+	}
+	return n
+}
+
+// dayNumber is d as a count of days, for differences; 0 if it isn't a
+// date.
+func dayNumber(d string) int {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return 0
+	}
+	return int(t.Unix() / 86400)
 }
 
 // CheckOn is the latest check on or before date.
@@ -423,9 +523,9 @@ func (a *Account) BalanceOn(date string) int64 {
 	days := a.Days()
 	i := sort.Search(len(days), func(i int) bool { return days[i].Date > date })
 	if i == 0 {
-		return a.Opening
+		return a.Opening + a.pending(date)
 	}
-	return days[i-1].Closing
+	return days[i-1].Closing + a.pending(date)
 }
 
 // End is the last day a series of the account runs to: today, or its last
@@ -467,15 +567,16 @@ func (a *Account) Periods(grain, from, to, today string) []Period {
 		}
 	}
 	for pStart <= end {
-		p := Period{Grain: grain, Label: label, Start: pStart, End: pEnd, Opening: bal}
+		p := Period{Grain: grain, Label: label, Start: pStart, End: pEnd, Opening: bal + a.pending(prevDay(pStart))}
 		for di < len(days) && days[di].Date <= pEnd {
 			d := days[di]
 			p.Flows.Add(d.Flows)
-			p.Growth += d.Growth
+			p.Growth += a.lump(d)
 			bal = d.Closing
 			di++
 		}
-		p.Closing = bal
+		p.Growth += a.spreadIn(pStart, pEnd)
+		p.Closing = bal + a.pending(pEnd)
 		if (from == "" || p.End >= from) && (to == "" || p.Start <= to) {
 			out = append(out, p)
 		}
@@ -510,6 +611,14 @@ func PeriodOf(d, grain string) (label, start, end string) {
 		return t.Format("2006"), t.Format("2006") + "-01-01", t.Format("2006") + "-12-31"
 	}
 	return d, d, d
+}
+
+func prevDay(d string) string {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return ""
+	}
+	return t.AddDate(0, 0, -1).Format("2006-01-02")
 }
 
 func nextDay(d string) string {
