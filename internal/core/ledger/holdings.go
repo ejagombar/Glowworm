@@ -214,78 +214,88 @@ func (b *Book) Instrument(id string) *Instrument { return b.instruments[id] }
 // held none of left out, by name.
 func (b *Book) Holdings(a *Account, date string) []Holding {
 	var out []Holding
-	for inst, events := range a.events {
-		h := Holding{Instrument: b.instruments[inst]}
-		// Trades on a recorded holding's day are in it already.
-		recorded := map[string]bool{}
-		for _, e := range events {
-			if e.typ == "holding" {
-				recorded[e.date] = true
-			}
+	for inst := range a.events {
+		if h := b.holdingOn(a, inst, date); h.Quantity > 0 {
+			out = append(out, h)
 		}
-		ordered := append([]holdingEvent(nil), events...)
-		sort.SliceStable(ordered, func(i, j int) bool {
-			if ordered[i].date != ordered[j].date {
-				return ordered[i].date < ordered[j].date
-			}
-			return ordered[i].typ != "holding" && ordered[j].typ == "holding"
-		})
-		for _, e := range ordered {
-			if e.date > date {
-				break
-			}
-			if h.Since == "" {
-				h.Since = e.date
-			}
-			switch e.typ {
-			case "holding":
-				switch {
-				case e.amount.Valid:
-					h.Cost, h.CostKnown = e.amount.Int64, true
-				case h.Quantity <= 0:
-					h.Cost, h.CostKnown = 0, false
-				}
-				h.Quantity = e.quantity
-			case "buy":
-				if recorded[e.date] {
-					continue
-				}
-				if h.Quantity <= 0 && !h.CostKnown {
-					h.CostKnown = true
-				}
-				h.Quantity += e.quantity
-				h.Cost += abs64(e.amount.Int64)
-			case "sell":
-				if recorded[e.date] {
-					continue
-				}
-				if h.Quantity > 0 {
-					h.Cost -= new(big.Int).Div(new(big.Int).Mul(big.NewInt(h.Cost), big.NewInt(min(e.quantity, h.Quantity))), big.NewInt(h.Quantity)).Int64()
-				}
-				h.Quantity -= e.quantity
-			}
-			if h.Quantity <= 0 {
-				h.Quantity, h.Cost = 0, 0
-			}
-		}
-		if h.Quantity <= 0 {
-			continue
-		}
-		for _, d := range a.dividends[inst] {
-			if d.date <= date {
-				h.Dividends += d.amount
-			}
-		}
-		if p, ok := b.priceOn(inst, date, a.Currency); ok {
-			h.Price, h.PriceDate, h.PriceFrom = p.price, p.date, p.from
-			h.Value, h.Valued = value(h.Quantity, p.price, a.Currency)
-		}
-		out = append(out, h)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return strings.ToLower(out[i].Instrument.Name) < strings.ToLower(out[j].Instrument.Name)
 	})
 	return out
+}
+
+// holdingOn is what the account held of an investment at the end of date:
+// a Quantity of 0 when none.
+func (b *Book) holdingOn(a *Account, inst, date string) Holding {
+	events := a.events[inst]
+	h := Holding{Instrument: b.instruments[inst]}
+	// Trades on a recorded holding's day are in it already.
+	recorded := map[string]bool{}
+	for _, e := range events {
+		if e.typ == "holding" {
+			recorded[e.date] = true
+		}
+	}
+	ordered := append([]holdingEvent(nil), events...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].date != ordered[j].date {
+			return ordered[i].date < ordered[j].date
+		}
+		return ordered[i].typ != "holding" && ordered[j].typ == "holding"
+	})
+	for _, e := range ordered {
+		if e.date > date {
+			break
+		}
+		if h.Since == "" {
+			h.Since = e.date
+		}
+		switch e.typ {
+		case "holding":
+			switch {
+			case e.amount.Valid:
+				h.Cost, h.CostKnown = e.amount.Int64, true
+			case h.Quantity <= 0:
+				h.Cost, h.CostKnown = 0, false
+			}
+			h.Quantity = e.quantity
+		case "buy":
+			if recorded[e.date] {
+				continue
+			}
+			if h.Quantity <= 0 && !h.CostKnown {
+				h.CostKnown = true
+			}
+			h.Quantity += e.quantity
+			h.Cost += abs64(e.amount.Int64)
+		case "sell":
+			if recorded[e.date] {
+				continue
+			}
+			if h.Quantity > 0 {
+				h.Cost -= new(big.Int).Div(new(big.Int).Mul(big.NewInt(h.Cost), big.NewInt(min(e.quantity, h.Quantity))), big.NewInt(h.Quantity)).Int64()
+			}
+			h.Quantity -= e.quantity
+		}
+		if h.Quantity <= 0 {
+			h.Quantity, h.Cost = 0, 0
+		}
+	}
+	if h.Quantity <= 0 {
+		h.Quantity = 0
+		return h
+	}
+	for _, d := range a.dividends[inst] {
+		if d.date <= date {
+			h.Dividends += d.amount
+		}
+	}
+	if p, ok := b.priceOn(inst, date, a.Currency); ok {
+		h.Price, h.PriceDate, h.PriceFrom = p.price, p.date, p.from
+		h.Value, h.Valued = value(h.Quantity, p.price, a.Currency)
+	}
+	return h
 }
 
 // priceOn is an investment's latest price in currency on or before date.
