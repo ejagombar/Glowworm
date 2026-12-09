@@ -12,9 +12,16 @@ type Querier interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
+// InUse is an SQL condition on instruments: the investment has a buy, sell
+// or recorded holding left, or a dividend linked to it. One whose entries
+// have all been deleted or undone isn't offered or matched any more.
+const InUse = `(EXISTS (SELECT 1 FROM holding_events e WHERE e.instrument_id = instruments.id AND e.deleted_at IS NULL)
+	OR EXISTS (SELECT 1 FROM transactions t WHERE t.instrument_id = instruments.id AND t.deleted_at IS NULL))`
+
 // MatchDividend is the investment a dividend was paid by, however the
 // statement it came from was laid out, or ok false when nothing fits
-// well enough to link it without asking. In order:
+// well enough to link it without asking. Only investments in use (InUse)
+// count. In order:
 //
 //   - the ISIN, then the ticker, when the statement gives them;
 //   - an earlier dividend with the same description that's linked (by
@@ -33,12 +40,12 @@ func MatchDividend(q Querier, accountID string, id Ident, description string) (i
 		return e == nil
 	}
 	switch {
-	case id.ISIN != "" && one(`SELECT id FROM instruments WHERE isin = ? ORDER BY created_at LIMIT 1`, id.ISIN):
-	case id.Ticker != "" && one(`SELECT id FROM instruments WHERE ticker = ? COLLATE NOCASE ORDER BY created_at LIMIT 1`, id.Ticker):
+	case id.ISIN != "" && one(`SELECT id FROM instruments WHERE isin = ? AND `+InUse+` ORDER BY created_at LIMIT 1`, id.ISIN):
+	case id.Ticker != "" && one(`SELECT id FROM instruments WHERE ticker = ? COLLATE NOCASE AND `+InUse+` ORDER BY created_at LIMIT 1`, id.Ticker):
 	case description != "" && one(`SELECT t.instrument_id FROM transactions t JOIN instruments i ON i.id = t.instrument_id
 		WHERE t.kind = 'dividend' AND t.deleted_at IS NULL AND t.description = ? COLLATE NOCASE
 		ORDER BY t.account_id = ? DESC, t.date DESC LIMIT 1`, strings.TrimSpace(description), accountID):
-	case description != "" && one(`SELECT id FROM instruments WHERE name = ? COLLATE NOCASE ORDER BY created_at LIMIT 1`, strings.TrimSpace(description)):
+	case description != "" && one(`SELECT id FROM instruments WHERE name = ? COLLATE NOCASE AND `+InUse+` ORDER BY created_at LIMIT 1`, strings.TrimSpace(description)):
 	default:
 		if err != nil {
 			return "", false, err
@@ -54,7 +61,7 @@ func abbreviated(q Querier, description string) (string, bool, error) {
 	if len(short) == 0 {
 		return "", false, nil
 	}
-	rows, err := q.Query(`SELECT id, name FROM instruments`)
+	rows, err := q.Query(`SELECT id, name FROM instruments WHERE ` + InUse)
 	if err != nil {
 		return "", false, err
 	}

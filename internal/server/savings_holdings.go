@@ -337,7 +337,7 @@ type instrumentItem struct {
 
 func (a *App) instruments() []instrumentItem {
 	out := []instrumentItem{}
-	rows, err := a.DB.Query(`SELECT id, name FROM instruments ORDER BY name COLLATE NOCASE`)
+	rows, err := a.DB.Query(`SELECT id, name FROM instruments WHERE ` + holdings.InUse + ` ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		return out
 	}

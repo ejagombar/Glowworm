@@ -16,6 +16,8 @@ func TestDividendLinksAtReview(t *testing.T) {
 	mustExec(t, s, `INSERT INTO accounts (id, name, type, color, currency, created_at, updated_at)
 		VALUES ('isa', 'ISA', 'savings', '#0e6f51', 'GBP', ?, ?)`, ts, ts)
 	mustExec(t, s, `INSERT INTO instruments (id, name, created_at, updated_at) VALUES ('murray', 'Murray International Trust', ?, ?)`, ts, ts)
+	mustExec(t, s, `INSERT INTO holding_events (id, account_id, instrument_id, date, type, quantity, source, created_at, updated_at)
+		VALUES ('e1', 'isa', 'murray', '2026-01-01', 'holding', 1, 'manual', ?, ?)`, ts, ts)
 	data := []byte("Date,Type,Description,Amount\n" +
 		"2026-05-01,DIVIDEND,Murray Int,12.34\n" +
 		"2026-05-02,DIVIDEND,Mystery Holdings,3.00\n" +
