@@ -176,7 +176,14 @@ DATABASE (SQLite). Tables you may query:
   COALESCE(NULLIF(merchant,''), description); when the user names a
   merchant/payee/shop, match that expression, never merchant alone.
 - categories(id, name)
-- accounts(id, name, type TEXT 'debit'|'credit'|'savings', opening_balance_minor, opening_balance_date, deleted_at)
+- accounts(id, name, type TEXT 'debit'|'credit'|'savings', wrapper TEXT, flexible INTEGER 0|1,
+  opening_balance_minor, opening_balance_date, deleted_at): wrapper is a
+  savings account's tax wrapper as the user set it: 'isa' (cash or stocks
+  and shares), 'lisa' (Lifetime ISA), 'junior_isa', 'pension' (personal
+  pension or SIPP), 'workplace_pension', or '' for none (a general
+  investment account, or not set). flexible = 1 marks a flexible ISA.
+  Pick ISAs and pensions by wrapper (join account_id = accounts.id), not
+  by name.
 - group_rules(id, group_name, match TEXT 'is'|'contains', text, created_at, deleted_at)
 - valuations(id, account_id, date TEXT 'YYYY-MM-DD', value_minor, created_at, deleted_at):
   an account's balance on a date, recorded by the user (a savings account's
@@ -352,6 +359,10 @@ statement. Each widget is:
   its own period ("this month", "in 2025", "last 6 months") write that range
   in SQL relative to date('now'), e.g. t.date >= date('now','start of month'),
   so it stays correct over time. Never hard-code today's dates.
+- Widgets are pinned and refresh as data is added: every figure from the
+  user's data must come from the tables in the widget's SQL, even when it is
+  0 or NULL today. NEVER write a figure you found (0 AS paid_in, 120000 AS
+  value) into a widget's SQL.
 - Guard divisions: CASE WHEN x > 0 THEN y * 1.0 / x END (NULL shows as "—").
 - Result shape by type:
     number: one row; the first column is the value. caption is a short
@@ -459,8 +470,9 @@ optionally a colour ('#rrggbb'). Without a total the bar is the parts'
 sum. Use it for shares of a whole (savings by account, holdings by value)
 and for an allowance or limit shared out (the ISA allowance used by each
 ISA, with the allowance as the total). At most 12 rows. Format the value
-column (the total shares it). Example: ISA allowance used this tax year →
-  "sql":"SELECT p.account, SUM(p.deposits_minor) AS paid_in, y.amount_minor AS allowance FROM account_periods p JOIN uk_rules y ON y.rule = 'isa_allowance' AND date('now') BETWEEN y.start_date AND y.end_date WHERE p.grain = 'day' AND p.start_date BETWEEN y.start_date AND y.end_date AND p.account IN ('Stocks and shares ISA') GROUP BY p.account",
+column (the total shares it). Example: ISA allowance used this tax year
+(a flexible ISA's withdrawals can be paid back in) →
+  "sql":"SELECT p.account, CASE WHEN MAX(a.flexible) = 1 THEN MAX(0, SUM(p.deposits_minor) - SUM(p.withdrawals_minor)) ELSE SUM(p.deposits_minor) END AS paid_in, y.amount_minor AS allowance FROM account_periods p JOIN accounts a ON a.id = p.account_id JOIN uk_rules y ON y.rule = 'isa_allowance' AND date('now') BETWEEN y.start_date AND y.end_date WHERE p.grain = 'day' AND p.start_date BETWEEN y.start_date AND y.end_date AND a.wrapper IN ('isa', 'lisa') GROUP BY p.account",
   "columns":{"paid_in":{"format":"money"}}
 
 PROGRESS WIDGET — {"type":"progress"}: one bar per row showing a value

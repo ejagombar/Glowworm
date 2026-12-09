@@ -20,11 +20,25 @@ hard-coded year), so they roll over on 6 April. To show several years, join
 
 ## Which accounts are which
 
-Accounts carry no tax wrapper. Tell them apart by name (USER'S ACCOUNTS):
-"ISA", "Lifetime ISA"/"LISA", "SIPP", "pension", "Junior ISA", "GIA"
-(general investment account: no wrapper). Name the accounts used in the
-widget's SQL (`a.name IN (...)`) and say in the text which accounts were
-counted as what, so the user can correct it.
+The user marks each savings account's tax wrapper in its settings:
+`accounts.wrapper` is `isa` (cash or stocks and shares ISA), `lisa`
+(Lifetime ISA), `junior_isa`, `pension` (personal pension or SIPP),
+`workplace_pension`, or `''` (none: a general investment account, or not
+set yet). `accounts.flexible = 1` marks a flexible ISA. Join
+`account_periods.account_id` (or `transactions.account_id`) to `accounts.id`
+and filter on `wrapper`, so a widget follows the user's settings:
+
+- adult ISA allowance: `wrapper IN ('isa', 'lisa')`
+- Lifetime ISA allowance and bonus: `wrapper = 'lisa'`
+- Junior ISA allowance (a child's, separate from the adult one):
+  `wrapper = 'junior_isa'`
+- pension annual allowance: `wrapper IN ('pension', 'workplace_pension')`
+
+If no account has a wrapper (check with run_query), fall back to names
+("ISA", "Lifetime ISA"/"LISA", "SIPP", "pension", "Junior ISA"), name them
+in the SQL (`a.name IN (...)`) and say which accounts were counted as what
+and that setting each account's tax wrapper in its settings makes this
+exact.
 
 ## ISAs
 
@@ -32,11 +46,14 @@ counted as what, so the user can correct it.
   adult ISAs: cash, stocks and shares, Lifetime and innovative finance.
 - Money paid in uses it; growth, dividends, interest and the Lifetime ISA
   bonus don't.
-- Withdrawals don't give it back: allowance used is the sum of payments
-  in (`deposits_minor`), NEVER deposits less withdrawals. The exception is a
-  flexible ISA, where money taken out can be paid back in the same tax
-  year without using more; the app can't tell which ISAs are flexible, so
-  count deposits and say so if there were withdrawals.
+- Withdrawals don't give it back: for an ISA that isn't flexible,
+  allowance used is the sum of payments in (`deposits_minor`), NEVER
+  deposits less withdrawals.
+- A flexible ISA (`flexible = 1`) lets money taken out be paid back in
+  the same tax year without using more allowance. Its allowance used in a
+  tax year is `MAX(0, SUM(deposits_minor) - SUM(withdrawals_minor))` over
+  that year; withdrawals not paid back by 5 April are lost, and never count
+  against a later year. Lifetime ISAs and Junior ISAs aren't flexible.
 - Transfers between ISAs, or from an earlier year's subscriptions, don't use
   it.
 - Unused allowance is lost on 5 April.
@@ -81,13 +98,22 @@ bonus, pension tax relief or employer contributions, depending on how the
 account was imported: look at the transactions (`type = 'income'` in that
 account) before deciding whether to count them.
 
-Paid into ISAs this tax year:
+ISA allowance used this tax year, per account (flexible ISAs netted):
 
-    SELECT COALESCE(SUM(p.deposits_minor), 0) AS paid_in
-    FROM account_periods p, (SELECT start_date, end_date FROM uk_rules
-      WHERE rule = 'isa_allowance' AND date('now') BETWEEN start_date AND end_date) y
+    SELECT p.account,
+      CASE WHEN MAX(a.flexible) = 1
+        THEN MAX(0, SUM(p.deposits_minor) - SUM(p.withdrawals_minor))
+        ELSE SUM(p.deposits_minor) END AS used
+    FROM account_periods p
+    JOIN accounts a ON a.id = p.account_id
+    JOIN uk_rules y ON y.rule = 'isa_allowance'
+      AND date('now') BETWEEN y.start_date AND y.end_date
     WHERE p.grain = 'day' AND p.start_date BETWEEN y.start_date AND y.end_date
-      AND p.account IN ('Stocks and shares ISA', 'Lifetime ISA')
+      AND a.wrapper IN ('isa', 'lisa')
+    GROUP BY p.account
+
+For a total, sum `used` over that (the per-account netting must come
+first).
 
 If a savings account has no transactions of its own (the user only records
 its balance), money paid in can still be found from the other side: transfers
