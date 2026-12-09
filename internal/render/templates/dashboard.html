@@ -29,13 +29,19 @@
       <div class="section-head">
         <h2>Pinned widgets</h2>
         <div class="section-head-actions">
-          <span class="muted" id="pinnedHint" hidden></span>
+          <button class="btn btn-ghost btn-xs" id="pinnedAddSection" hidden>
+            <svg class="icon"><use href="#i-plus"/></svg> Title
+          </button>
+          <button class="btn btn-ghost btn-xs" id="pinnedAddDivider" hidden>
+            <svg class="icon"><use href="#i-plus"/></svg> Divider
+          </button>
           <button class="btn btn-ghost btn-xs" id="pinnedEditBtn" aria-label="Edit pinned widgets">
             <svg class="icon"><use href="#i-settings"/></svg> Edit
           </button>
         </div>
       </div>
-      <div class="widgets-grid" id="pinnedGrid">{{template "pinned-widgets" dict "Widgets" .Widgets "Currency" .Currency}}</div>
+      <p class="muted small pinned-hint" id="pinnedHint" hidden></p>
+      <div class="pinned-board" id="pinnedGrid">{{template "pinned-widgets" dict "Groups" .Widgets "Currency" .Currency}}</div>
     </div>
   </div>
 </section>

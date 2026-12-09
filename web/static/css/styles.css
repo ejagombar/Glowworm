@@ -781,14 +781,14 @@ body:not(:has(> #pageEnd)) > .app { display: none; }
 .widgets-grid .pie-chart svg { display: block; width: 100%; height: 100%; }
 .widget-actions { display: flex; align-items: center; gap: 5px; opacity: 0; transition: opacity 0.14s; }
 
-.widgets-grid.editing .widget { outline: 1px dashed var(--line-2); outline-offset: -1px; cursor: grab; touch-action: none; }
-.widgets-grid.editing .widget:hover { outline-color: var(--primary); }
-.widgets-grid.editing .widget-actions { opacity: 1; }
+.pinned-board.editing .widget, .pinned-board.editing .dash-layout { outline: 1px dashed var(--line-2); outline-offset: -1px; cursor: grab; touch-action: none; }
+.pinned-board.editing .widget:hover, .pinned-board.editing .dash-layout:hover { outline-color: var(--primary); }
+.pinned-board.editing .widget-actions { opacity: 1; }
 .widget.dragging { opacity: 0.35; }
-.widgets-grid.editing .widget.drop-target { outline: 2px solid var(--primary); outline-offset: -2px; }
+.pinned-board.editing .drop-target { outline: 2px solid var(--primary); outline-offset: -2px; }
 
 .resize-handle { position: absolute; z-index: 3; touch-action: none; display: none; }
-.widgets-grid.editing .resize-handle { display: block; }
+.pinned-board.editing .resize-handle { display: block; }
 .rh-w { left: 0; top: 0; bottom: 0; width: 12px; cursor: ew-resize; }
 .rh-e { right: 0; top: 0; bottom: 0; width: 12px; cursor: ew-resize; }
 .rh-s { left: 0; right: 0; bottom: 0; height: 12px; cursor: ns-resize; }
@@ -2643,3 +2643,19 @@ a.savings-link:active { background: var(--surface-2); }
 .account-advanced summary .icon { width: 16px; height: 16px; transition: transform .15s; }
 .account-advanced[open] summary .icon { transform: rotate(180deg); }
 .account-advanced[open] summary { margin-bottom: 8px; }
+
+/* The dashboard is split into parts by section titles and dividers, each
+   part its own widget grid. */
+.pinned-board { display: flex; flex-direction: column; gap: 12px; }
+.dash-layout { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; border-radius: var(--radius, 10px); }
+.dash-layout .widget-title { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.layout-section { margin-top: 10px; }
+.dash-layout hr { flex: 1; margin: 0; border: 0; border-top: 1px solid var(--line-2); }
+/* Outside editing, a title or divider has nothing to press. */
+.pinned-board:not(.editing) .dash-layout .widget-actions { display: none; }
+.pinned-board.editing .dash-layout { padding: 4px 6px 4px 10px; }
+.drag-ghost.dash-layout { background: var(--surface, #fff); }
+.pinned-hint { margin: -4px 0 10px; }
+/* Editing adds buttons beside Done: on a narrow screen they go under the heading. */
+.section-head:has(#pinnedEditBtn) { flex-wrap: wrap; row-gap: 8px; }
+.section-head:has(#pinnedEditBtn) .section-head-actions { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; gap: 6px; }

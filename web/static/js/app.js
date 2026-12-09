@@ -1050,6 +1050,8 @@ function openDrawer(id) {
     sel.appendChild(opt);
   }
   sel.value = typ;
+  // A section title only has its title to set.
+  document.getElementById("wTypeRow").hidden = isLayoutCard(card);
   document.getElementById("wShowKey").checked = !(state.editingPlan ? state.editingPlan.hide_key : editingData.hide_key);
   fillProjectionFields(state.editingPlan && state.editingPlan.project);
   state.editingFormat = (() => { try { return JSON.parse(card.dataset.widgetData || "{}").format || "money"; } catch (e) { return "money"; } })();
@@ -1219,9 +1221,73 @@ function setEditMode(on) {
       : '<svg class="icon"><use href="#i-settings"/></svg> Edit';
   }
   if (hint) {
-    hint.textContent = on ? "Drag onto another widget to swap · drag the edges to resize" : "";
+    hint.textContent = on ? "Drag onto a widget to swap, or onto a title or divider to move · drag the edges to resize" : "";
     hint.hidden = !on;
   }
+  ["pinnedAddSection", "pinnedAddDivider"].forEach((x) => {
+    const b = document.getElementById(x);
+    if (b) b.hidden = !on;
+  });
+}
+
+// Section titles and dividers split the dashboard into parts, each its own
+// grid (see groupPinned in the server), so widgets pack only within a part.
+const isLayoutCard = (card) => card.classList.contains("dash-layout");
+
+function layoutCardHTML(id, type, title) {
+  return `<article class="dash-layout layout-${type}" data-widget-id="${esc(id)}" data-widget-type="${type}" data-widget-title="${esc(title)}"`
+    + ` data-widget-col="12" data-widget-rows="1" data-pinned-id="${esc(id)}" data-widget-data="{}">`
+    + (type === "section" ? `<h2 class="widget-title">${esc(title)}</h2>` : "<hr />")
+    + `<div class="widget-actions">`
+    + (type === "section" ? `<button class="widget-btn" data-action="edit-widget" title="Rename"><svg class="icon"><use href="#i-settings"/></svg></button>` : "")
+    + `<button class="widget-btn" data-action="toggle-pin" title="Remove"><svg class="icon"><use href="#i-close"/></svg></button></div></article>`;
+}
+
+// regroupPinned puts the cards back into parts after one is added, moved or
+// removed: the widgets between two titles or dividers share a grid.
+function regroupPinned() {
+  const board = document.getElementById("pinnedGrid");
+  if (!board) return;
+  const cards = Array.from(board.querySelectorAll("[data-widget-id]"));
+  const parts = [];
+  let grid = null;
+  cards.forEach((card) => {
+    if (isLayoutCard(card)) {
+      parts.push(card);
+      grid = null;
+      return;
+    }
+    if (!grid) {
+      grid = document.createElement("div");
+      grid.className = "widgets-grid";
+      parts.push(grid);
+    }
+    grid.appendChild(card);
+  });
+  board.replaceChildren(...parts);
+}
+
+function addLayoutItem(type) {
+  const title = type === "section" ? "New section" : "Divider";
+  fetch("/api/v1/widgets/pinned", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+    body: JSON.stringify({ title, type, data: {} }),
+  }).then((r) => jsonOk(r)).then((out) => {
+    const board = document.getElementById("pinnedGrid");
+    const tpl = document.createElement("template");
+    tpl.innerHTML = layoutCardHTML(out.id, type, title);
+    const card = tpl.content.firstElementChild;
+    // It goes at the top, under the buttons that added it, to drag into place.
+    board.prepend(card);
+    regroupPinned();
+    persistWidgets(pinnedOrder());
+    if (type === "section") {
+      openDrawer(out.id);
+      const t = document.getElementById("wTitle");
+      if (t) { t.focus(); t.select(); }
+    }
+  }).catch((e) => toast(e.message || "Could not add it"));
 }
 
 function persistWidgets(order) {
@@ -1235,11 +1301,11 @@ function persistWidgets(order) {
 function pinnedOrder() {
   const grid = document.getElementById("pinnedGrid");
   if (!grid) return [];
-  return Array.from(grid.querySelectorAll("[data-widget-id]")).map((card) => ({
+  return Array.from(grid.querySelectorAll("[data-widget-id]")).map((card, i) => ({
     id: card.dataset.widgetId,
     col: Number(card.dataset.widgetCol || 8),
     rows: Number(card.dataset.widgetRows || 4),
-    position: Array.from(grid.children).indexOf(card),
+    position: i,
   }));
 }
 
@@ -1671,7 +1737,10 @@ function unpinWidget(card, btn) {
     btn.classList.remove("pinned-on");
     btn.title = "Pin to dashboard";
     const grid = document.getElementById("pinnedGrid");
-    if (grid && grid.contains(card)) card.remove();
+    if (grid && grid.contains(card)) {
+      card.remove();
+      regroupPinned();
+    }
     toast("Removed from dashboard");
   }).catch(() => toast("Could not unpin widget"));
 }
@@ -2027,7 +2096,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (pin) {
       const card = pin.closest("[data-widget-id]");
       if (!card) return;
-      if (card.dataset.pinnedId) {
+      if (card.dataset.pinnedId && isLayoutCard(card)) {
+        const what = card.dataset.widgetType === "section" ? "section title" : "divider";
+        showConfirm(`Remove ${what}?`, `The widgets under it stay where they are.`, "Remove", () => unpinWidget(card, pin));
+      } else if (card.dataset.pinnedId) {
         showConfirm(
           "Unpin widget?",
           "Remove this widget from your dashboard?",
@@ -2080,6 +2152,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const pinnedEditBtn = document.getElementById("pinnedEditBtn");
   if (pinnedEditBtn) {
     pinnedEditBtn.addEventListener("click", () => setEditMode(!state.editMode));
+    document.getElementById("pinnedAddSection")?.addEventListener("click", () => addLayoutItem("section"));
+    document.getElementById("pinnedAddDivider")?.addEventListener("click", () => addLayoutItem("divider"));
     let move = null, resize = null;
 
     document.addEventListener("pointerdown", (e) => {
@@ -2161,7 +2235,17 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (!move) return;
-      if (move.moved && move.target) {
+      if (move.moved && move.target && (isLayoutCard(move.card) || isLayoutCard(move.target))) {
+        // A title or divider moves to where it's dropped (as does a widget
+        // dropped on one), keeping its size: before the target when moving
+        // up, after it when moving down.
+        const all = Array.from(document.querySelectorAll("#pinnedGrid [data-widget-id]"));
+        if (all.indexOf(move.card) < all.indexOf(move.target)) move.target.after(move.card);
+        else move.target.before(move.card);
+        regroupPinned();
+        if (window.drawChartHosts) drawChartHosts(document.getElementById("pinnedGrid"));
+        persistWidgets(pinnedOrder());
+      } else if (move.moved && move.target) {
         const a = move.card, b = move.target;
         const aCol = a.dataset.widgetCol || "8", aRows = a.dataset.widgetRows || "4";
         const bCol = b.dataset.widgetCol || "8", bRows = b.dataset.widgetRows || "4";

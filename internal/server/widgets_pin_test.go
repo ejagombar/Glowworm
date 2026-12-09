@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -65,5 +66,68 @@ func TestWidgetProjectionPreviewAndSave(t *testing.T) {
 	rec = c.do("GET", "/api/v1/widgets/pinned", "", "")
 	if !strings.Contains(rec.Body.String(), `2024-04`) || !strings.Contains(rec.Body.String(), `projected`) {
 		t.Fatalf("dashboard doesn't draw the saved projection: %s", rec.Body)
+	}
+}
+
+// Section titles and dividers split the dashboard into parts, each its
+// own grid. Each one added is a new one, and a title can be renamed.
+func TestDashboardSections(t *testing.T) {
+	h := newTestApp(t)
+	c := &testClient{t: t, h: h, cookies: map[string]*http.Cookie{}}
+	c.login("longpassword1")
+	pin := func(body string) string {
+		t.Helper()
+		rec := c.do("POST", "/api/v1/widgets/pinned", "application/json", body)
+		if rec.Code != 200 {
+			t.Fatalf("pin %s: %d %s", body, rec.Code, rec.Body)
+		}
+		return strings.Split(strings.Split(rec.Body.String(), `"id":"`)[1], `"`)[0]
+	}
+	// Clear the example widgets a new dashboard starts with.
+	if rec := c.do("GET", "/api/v1/widgets/pinned", "", ""); rec.Code == 200 {
+		for _, part := range strings.Split(rec.Body.String(), `"id":"`)[1:] {
+			c.do("DELETE", "/api/v1/widgets/pinned/"+strings.Split(part, `"`)[0], "", "")
+		}
+	}
+	a := pin(`{"title":"Note A","type":"text","data":{"body":"A"}}`)
+	sec := pin(`{"title":"New section","type":"section","data":{}}`)
+	d1 := pin(`{"title":"Divider","type":"divider","data":{}}`)
+	d2 := pin(`{"title":"Divider","type":"divider","data":{}}`)
+	b := pin(`{"title":"Note B","type":"text","data":{"body":"B"}}`)
+	if d1 == d2 {
+		t.Fatal("a second divider reused the first")
+	}
+	order := `{"items":[{"id":"` + sec + `","position":0,"col":12,"rows":1},{"id":"` + a + `","position":1,"col":4,"rows":2},` +
+		`{"id":"` + d1 + `","position":2,"col":12,"rows":1},{"id":"` + b + `","position":3,"col":4,"rows":2}]}`
+	if rec := c.do("PUT", "/api/v1/widgets/pinned", "application/json", order); rec.Code != 200 {
+		t.Fatalf("reorder: %d %s", rec.Code, rec.Body)
+	}
+	c.do("DELETE", "/api/v1/widgets/pinned/"+d2, "", "")
+	if rec := c.do("PATCH", "/api/v1/widgets/pinned/"+sec, "application/json", `{"title":"Savings","type":"section","data":{}}`); rec.Code != 200 {
+		t.Fatalf("rename: %d %s", rec.Code, rec.Body)
+	}
+	page := c.do("GET", "/", "", "").Body.String()
+	board := page[strings.Index(page, `id="pinnedGrid"`):]
+	at := func(s string) int {
+		t.Helper()
+		i := strings.Index(board, s)
+		if i < 0 {
+			t.Fatalf("no %s on the dashboard", s)
+		}
+		return i
+	}
+	title, gridA, noteA, rule, gridB, noteB := at(`<h2 class="widget-title">Savings</h2>`), at(`class="widgets-grid"`), at(`Note A`),
+		at(`layout-divider`), strings.LastIndex(board, `class="widgets-grid"`), at(`Note B`)
+	inOrder := title < gridA && gridA < noteA && noteA < rule && rule < gridB && gridB < noteB
+	if !inOrder || gridA == gridB {
+		t.Errorf("parts out of order: title %d, grid %d, A %d, divider %d, grid %d, B %d", title, gridA, noteA, rule, gridB, noteB)
+	}
+}
+
+// A table's columns of figures are right-aligned, not just its last.
+func TestTableNumericColumns(t *testing.T) {
+	got := tableNumericColumns(4, [][]string{{"Tesco", "£1,234.00", "weekly", "12"}, {"Aldi", "−£5.00", "", "3%"}})
+	if want := []bool{false, true, false, true}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

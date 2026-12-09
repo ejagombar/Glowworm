@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -13,8 +14,38 @@ import (
 	"github.com/ejagombar/Glowworm/internal/util"
 )
 
+// Section titles and dividers aren't widgets: they split the dashboard
+// into parts, each its own grid, so a small widget never packs into a gap
+// above the title of the part it's in.
+func isLayoutItem(t string) bool { return t == "section" || t == "divider" }
+
+// PinnedGroup is one part of the dashboard: a section title or divider, or
+// the widgets between them.
+type PinnedGroup struct {
+	Layout  *WidgetView
+	Widgets []*WidgetView
+}
+
+func groupPinned(ws []*WidgetView) []*PinnedGroup {
+	var out []*PinnedGroup
+	for _, w := range ws {
+		switch {
+		case isLayoutItem(w.Type):
+			out = append(out, &PinnedGroup{Layout: w})
+		case len(out) == 0 || out[len(out)-1].Layout != nil:
+			out = append(out, &PinnedGroup{Widgets: []*WidgetView{w}})
+		default:
+			last := out[len(out)-1]
+			last.Widgets = append(last.Widgets, w)
+		}
+	}
+	return out
+}
+
 func defaultSpanCol(t string) int {
 	switch t {
+	case "section", "divider":
+		return 12
 	case "number", "text", "pie":
 		return 4
 	case "transactions":
@@ -26,6 +57,8 @@ func defaultSpanCol(t string) int {
 
 func defaultSpanRows(t string) int {
 	switch t {
+	case "section", "divider":
+		return 1
 	case "number", "text":
 		return 2
 	case "pie", "percent_bar":
@@ -49,6 +82,7 @@ type WidgetView struct {
 	TableColumns  []string      `json:"table_columns,omitempty"`
 	TableRows     [][]string    `json:"table_rows,omitempty"`
 	TableLinks    []string      `json:"table_links,omitempty"`
+	TableNum      []bool        `json:"-"`
 	Transactions  []WidgetTxRow `json:"transactions,omitempty"`
 	Stale         bool          `json:"stale"`
 }
@@ -229,6 +263,7 @@ func applyPresentation(v *WidgetView, typ, dataJSON string) {
 				}
 			}
 		}
+		v.TableNum = tableNumericColumns(len(v.TableColumns), v.TableRows)
 	case "transactions":
 		if txs, ok := data["transactions"].([]any); ok {
 			for _, t := range txs {
@@ -271,6 +306,37 @@ func applyPresentation(v *WidgetView, typ, dataJSON string) {
 	}
 }
 
+// figureCell matches a table cell holding a figure: money, a percentage or
+// a count (as tableNumericColumns in widgets.js).
+var figureCell = regexp.MustCompile(`^[−+-]?\s*(?:[£$€]|[A-Z]{3}\s)?[−+-]?[\d.,]+\s*%?$|^—$|^<1%$`)
+
+// tableNumericColumns says which of a table's columns hold figures, to
+// right-align them and hide them in privacy mode. The first column labels
+// the rows; the last is always taken as figures.
+func tableNumericColumns(cols int, rows [][]string) []bool {
+	n := cols
+	for _, r := range rows {
+		n = max(n, len(r))
+	}
+	out := make([]bool, n)
+	for i := 1; i < n; i++ {
+		some, all := false, true
+		for _, r := range rows {
+			if i >= len(r) || r[i] == "" {
+				continue
+			}
+			if r[i] != "—" {
+				some = true
+			}
+			if !figureCell.MatchString(strings.TrimSpace(r[i])) {
+				all = false
+			}
+		}
+		out[i] = i == n-1 || (some && all)
+	}
+	return out
+}
+
 func str(v any) string {
 	if s, ok := v.(string); ok {
 		return s
@@ -284,7 +350,7 @@ func str(v any) string {
 // Only these can be pinned, so the dashboard never shows a snapshot that
 // quietly stops matching the data.
 func refreshable(typ, planJSON string) bool {
-	return typ == "text" || query.ParseSpec(planJSON) != nil
+	return typ == "text" || isLayoutItem(typ) || query.ParseSpec(planJSON) != nil
 }
 
 func (a *App) PinWidget(title, typ, dataJSON, planJSON string, col, rowsN int) (string, error) {
@@ -306,12 +372,19 @@ func (a *App) PinWidget(title, typ, dataJSON, planJSON string, col, rowsN int) (
 	}
 	// Re-pinning returns the existing row: a page reload loses the client's
 	// pinned id, which otherwise duplicated dashboard cards.
+	// Dividers and section titles are added, never re-pinned.
 	var existing string
 	err := a.DB.QueryRow(`SELECT id FROM pinned_widgets
 		WHERE title = ? AND type = ? AND data = ? AND COALESCE(plan,'') = COALESCE(?, '') LIMIT 1`,
 		title, typ, dataJSON, planJSON).Scan(&existing)
-	if err == nil {
+	if err == nil && !isLayoutItem(typ) {
 		return existing, nil
+	}
+	if isLayoutItem(typ) {
+		col, rowsN, plan = 12, 1, nil
+		if typ == "divider" {
+			title = "Divider"
+		}
 	}
 	_, err = a.DB.Exec(`INSERT INTO pinned_widgets (id, position, col, rows, title, type, data, plan, created_at, updated_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?)`,

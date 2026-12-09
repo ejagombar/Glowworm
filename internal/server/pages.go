@@ -258,7 +258,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 		HeroChart      string
 		HeroAvailable  string
 		HeroSavings    string
-		Widgets        []*WidgetView
+		Widgets        []*PinnedGroup
 	}{
 		viewBase:       base,
 		Accounts:       cards,
@@ -266,7 +266,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 		HeroChart:     seriesData,
 		HeroAvailable: seriesAvailable,
 		HeroSavings:   seriesSavings,
-		Widgets:       widgetViews,
+		Widgets:       groupPinned(widgetViews),
 	}
 	return a.Render.Render(w, "dashboard", data)
 }

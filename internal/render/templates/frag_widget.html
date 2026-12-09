@@ -1,5 +1,20 @@
-{{define "pinned-widgets"}}
-{{range .Widgets}}
+{{define "pinned-widgets"}}{{$cur := .Currency}}
+{{range .Groups}}{{if .Layout}}{{template "pinned-layout" .Layout}}{{else}}<div class="widgets-grid">{{range .Widgets}}{{template "pinned-widget" dict "W" . "Currency" $cur}}{{end}}</div>{{end}}{{end}}
+{{end}}
+
+{{/* A section title or divider between parts of the dashboard. */}}
+{{define "pinned-layout"}}
+<article class="dash-layout layout-{{.Type}}" data-widget-id="{{.ID}}" data-widget-type="{{.Type}}" data-widget-title="{{.Title}}"
+  data-widget-col="12" data-widget-rows="1" data-pinned-id="{{.ID}}" data-widget-data="{}">
+  {{if eq .Type "section"}}<h2 class="widget-title">{{.Title}}</h2>{{else}}<hr />{{end}}
+  <div class="widget-actions">
+    {{if eq .Type "section"}}<button class="widget-btn" data-action="edit-widget" title="Rename"><svg class="icon"><use href="#i-settings"/></svg></button>{{end}}
+    <button class="widget-btn" data-action="toggle-pin" title="Remove"><svg class="icon"><use href="#i-close"/></svg></button>
+  </div>
+</article>
+{{end}}
+
+{{define "pinned-widget"}}{{with .W}}
 <article class="widget span-{{.Col}}" style="grid-row: span {{.Rows}}" data-widget-id="{{.ID}}" data-widget-type="{{.Type}}"
   data-widget-title="{{.Title}}" data-widget-col="{{.Col}}" data-widget-rows="{{.Rows}}"
   data-pinned-id="{{.ID}}"{{if .PlanJSON}} data-widget-plan="{{jsonAttr .PlanJSON}}"{{end}}
@@ -16,8 +31,7 @@
   <span class="resize-handle rh-e" draggable="false" data-resize-dir="e"></span>
   <span class="resize-handle rh-s" draggable="false" data-resize-dir="s"></span>
 </article>
-{{end}}
-{{end}}
+{{end}}{{end}}
 
 {{define "widget-body"}}{{$w := .W}}{{$cur := .Currency}}
 {{if eq $w.Type "number"}}
@@ -29,11 +43,10 @@
 <div class="widget-empty">No data yet</div>
 {{else if eq $w.Type "table"}}
 <div class="table-widget"><table>
-  {{/* Labels on the left; only the last column (the value) is right-aligned. */}}
-  {{$last := sub (len $w.TableColumns) 1}}
-  <thead><tr>{{range $i, $c := $w.TableColumns}}<th{{if eq $i $last}} class="num"{{end}}>{{$c}}</th>{{end}}</tr></thead>
+  {{/* Labels on the left; columns of figures right-aligned. */}}
+  <thead><tr>{{range $i, $c := $w.TableColumns}}<th{{if index $w.TableNum $i}} class="num"{{end}}>{{$c}}</th>{{end}}</tr></thead>
   {{/* A row's first cell links to its transactions when the widget knows how to filter to them. */}}
-  <tbody>{{range $ri, $row := $w.TableRows}}{{$rl := sub (len $row) 1}}{{$link := ""}}{{if $w.TableLinks}}{{$link = index $w.TableLinks $ri}}{{end}}<tr>{{range $i, $v := $row}}<td{{if eq $i $rl}} class="num"{{end}}>{{if and (eq $i 0) $link}}<a class="table-link" href="{{$link}}" title="See these transactions">{{$v}}</a>{{else}}{{$v}}{{end}}</td>{{end}}</tr>{{end}}</tbody>
+  <tbody>{{range $ri, $row := $w.TableRows}}{{$link := ""}}{{if $w.TableLinks}}{{$link = index $w.TableLinks $ri}}{{end}}<tr>{{range $i, $v := $row}}<td{{if and (lt $i (len $w.TableNum)) (index $w.TableNum $i)}} class="num"{{end}}>{{if and (eq $i 0) $link}}<a class="table-link" href="{{$link}}" title="See these transactions">{{$v}}</a>{{else}}{{$v}}{{end}}</td>{{end}}</tr>{{end}}</tbody>
 </table></div>
 {{else if eq $w.Type "progress"}}
 <div class="chart-host progress-host" data-chart-type="progress" data-chart-data="{{jsonAttr $w.DataJSON}}"></div>
