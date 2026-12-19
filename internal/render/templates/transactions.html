@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="view active" id="view-transactions">
   <div class="accounts-grid" id="accountsGrid">
-    {{range .Accounts}}
+    {{range .Spending}}
     <a class="account-card{{if eq .ID $.SelectedAcc}} selected{{end}}" href="/transactions{{if ne .ID $.SelectedAcc}}?account={{.ID}}{{end}}"{{if eq .ID $.SelectedAcc}} title="Show all accounts" aria-current="true"{{end}}>
       <div class="account-card-top">
         <span class="account-dot" style="background:{{.Color}}"></span>
@@ -17,6 +17,20 @@
       <div class="account-sub">Add one from Settings.</div></div>
     {{end}}
   </div>
+  {{/* Savings accounts: their transfers in and out show here, but their
+       dividends and interest are on their Savings page. */}}
+  {{if .Saving}}
+  <div class="accounts-minor" aria-label="Savings accounts">
+    <span class="accounts-minor-label">Savings</span>
+    {{range .Saving}}
+    <a class="account-chip{{if eq .ID $.SelectedAcc}} selected{{end}}" href="/transactions{{if ne .ID $.SelectedAcc}}?account={{.ID}}{{end}}"{{if eq .ID $.SelectedAcc}} title="Show all accounts" aria-current="true"{{end}}>
+      <span class="account-dot" style="background:{{.Color}}"></span>
+      <span class="account-chip-name">{{.Name}}</span>
+      <span class="account-chip-balance num{{if .BalanceNeg}} neg{{end}}">{{money .BalanceMinor $.Currency}}</span>
+    </a>
+    {{end}}
+  </div>
+  {{end}}
 
   <div class="section-head">
     <h2>All transactions</h2>
@@ -43,7 +57,6 @@
         <option value="expense"{{if eq .FiltersType "expense"}} selected{{end}}>Expenses</option>
         <option value="income"{{if eq .FiltersType "income"}} selected{{end}}>Income</option>
         <option value="transfer"{{if eq .FiltersType "transfer"}} selected{{end}}>Transfers</option>
-        <option value="return"{{if eq .FiltersType "return"}} selected{{end}}>Dividends, interest and fees</option>
         <option value="recurring"{{if eq .FiltersType "recurring"}} selected{{end}}>Recurring</option>
       </select>
     </form>

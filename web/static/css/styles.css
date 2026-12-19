@@ -1216,6 +1216,29 @@ textarea.field { display: block; resize: vertical; min-height: 64px; line-height
 .account-balance.neg { color: var(--expense); }
 .account-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .account-tx-panel { margin-top: 0; }
+/* Savings accounts on Transactions: a quieter row of chips under the
+   spending accounts, set apart by its label. */
+.accounts-grid:has(+ .accounts-minor) { margin-bottom: 10px; }
+.accounts-minor {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 20px; font-size: 12.5px;
+}
+.accounts-minor-label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px; }
+.account-chip {
+  display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%;
+  padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--text-2); text-decoration: none;
+  transition: border-color 0.12s, background 0.12s;
+}
+.account-chip:hover { border-color: var(--muted-2); }
+.account-chip.selected { border-color: var(--primary); background: var(--primary-soft); color: var(--text); }
+.account-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-chip-balance { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+.account-chip-balance.neg { color: var(--expense); }
+@media (max-width: 900px) {
+  .accounts-minor { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 14px; }
+  .account-chip { flex: none; }
+}
 
 .dropzone {
   border: 1px dashed var(--line-2); border-radius: var(--r);
@@ -2577,6 +2600,12 @@ a.savings-link:active { background: var(--surface-2); }
 .savings-section { min-width: 0; }
 .savings-section-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .savings-section .savings-returns { margin: 0; overflow-x: auto; }
+.savings-section-period { font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 4px; }
+.savings-payments .tx-table { width: 100%; }
+.savings-payments tfoot td { border-top: 1px solid var(--line); border-bottom: 0; font-weight: 600; }
+@media (max-width: 900px) {
+  .savings-payments tfoot .cell-date { display: none; }
+}
 .savings-section .savings-returns-table { width: 100%; max-width: 460px; font-size: 14px; }
 .savings-section .savings-returns-table th, .savings-section .savings-returns-table td { padding: 5px 0; vertical-align: baseline; }
 .savings-section .savings-returns-table tbody th { font-size: 14px; }

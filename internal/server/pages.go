@@ -550,6 +550,7 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		Type:       q.Get("type"),
 		From:       base.PeriodFrom,
 		To:         base.PeriodTo,
+		NoReturns:  true,
 	}
 	accountID := q.Get("account")
 	counts, err := a.Repos.Transactions.CountByAccount(base.PeriodFrom, base.PeriodTo)
@@ -585,9 +586,20 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		rows = rows[:transactionsPageSize]
 		hasMore = true
 	}
+	// Spending accounts lead; savings accounts sit apart, smaller.
+	var spending, saving []*accountCard
+	for _, c := range cards {
+		if c.Type == core.AccountSavings {
+			saving = append(saving, c)
+		} else {
+			spending = append(spending, c)
+		}
+	}
 	data := struct {
 		*viewBase
 		Accounts     []*accountCard
+		Spending     []*accountCard
+		Saving       []*accountCard
 		Rows         []*repos.DisplayRow
 		Categories   []*core.Category
 		SelectedAcc  string
@@ -600,7 +612,7 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		NextOffset   int
 		Sort, Dir    string
 	}{
-		viewBase: base, Accounts: cards, Rows: rows, Categories: cats,
+		viewBase: base, Accounts: cards, Spending: spending, Saving: saving, Rows: rows, Categories: cats,
 		SelectedAcc: accountID, SelectedName: selectedName,
 		FiltersQ: f.Q, FiltersCat: f.CategoryID, FiltersType: f.Type,
 		Today: a.Clock.Today(), HasMore: hasMore, NextOffset: len(rows),
@@ -638,6 +650,7 @@ func (a *App) handleTransactionsRows(w http.ResponseWriter, r *http.Request) err
 		Type:       q.Get("type"),
 		From:       base.PeriodFrom,
 		To:         base.PeriodTo,
+		NoReturns:  true,
 	}
 	accountID := q.Get("account")
 	offset := 0
@@ -693,6 +706,7 @@ type savingsCard struct {
 	Diffs       map[string]*valDiff // how each balance's check reads, by id
 	Returns     *savingsReturns
 	Holdings    *savingsHoldings
+	Payments    *savingsPayments // on its own page only
 	StatusText  string
 	Due         bool
 	NeverValued bool
@@ -813,10 +827,43 @@ func (a *App) handleSavingsAccount(w http.ResponseWriter, r *http.Request) error
 	sc.Diffs = valuationDiffs(acc, vals, sc.Type, base.Currency)
 	sc.Returns = returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel, book.Today)
 	sc.Holdings = holdingsOf(book, acc, base.Currency)
+	if sc.Payments, err = a.savingsPayments(sc.ID, base); err != nil {
+		return err
+	}
+	// The transaction editor offers these, as on Transactions.
+	cards, err := a.accountCards(nil)
+	if err != nil {
+		return err
+	}
 	return a.Render.Render(w, "savings_account", struct {
 		*viewBase
-		A *savingsCard
-	}{base, sc})
+		A        *savingsCard
+		Accounts []*accountCard
+	}{base, sc, cards})
+}
+
+// savingsPayments are a savings account's dividends, interest and fees in
+// the selected period: the Transactions page leaves them out.
+type savingsPayments struct {
+	Rows   []*repos.DisplayRow
+	Total  string
+	Class  string // pos or neg
+	Period string
+}
+
+func (a *App) savingsPayments(accountID string, base *viewBase) (*savingsPayments, error) {
+	rows, err := a.Repos.Transactions.DisplayRows(repos.ListFilter{
+		AccountID: accountID, Type: core.TypeReturn, From: base.PeriodFrom, To: base.PeriodTo,
+	}, accountID)
+	if err != nil {
+		return nil, err
+	}
+	var total int64
+	for _, r := range rows {
+		total += r.Rep.AmountMinor
+	}
+	return &savingsPayments{Rows: rows, Total: money.FormatSigned(total, base.Currency),
+		Class: signClass(total), Period: base.PeriodLabel}, nil
 }
 
 // balanceAge says how old an account's latest recorded balance is. One

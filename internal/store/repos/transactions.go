@@ -87,6 +87,9 @@ type ListFilter struct {
 	Sort        string
 	Limit       int
 	NeedsReview bool
+	// NoReturns leaves out dividends, interest and fees (TypeReturn),
+	// which the savings account's page lists instead.
+	NoReturns bool
 }
 
 func (f ListFilter) where() (string, []any) {
@@ -99,6 +102,9 @@ func (f ListFilter) where() (string, []any) {
 	if f.CategoryID != "" {
 		w += ` AND t.category_id = ?`
 		args = append(args, f.CategoryID)
+	}
+	if f.NoReturns {
+		w += ` AND t.type <> '` + core.TypeReturn + `'`
 	}
 	switch f.Type {
 	case "recurring":
