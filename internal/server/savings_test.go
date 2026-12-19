@@ -64,7 +64,7 @@ func TestSavingsBalanceAge(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := c.do("GET", "/savings", "", "").Body.String()
-	for _, want := range []string{"years ago", "is-due"} {
+	for _, want := range []string{"years out of date", "is-due"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("Savings page lacks %q", want)
 		}

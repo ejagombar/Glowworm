@@ -819,26 +819,40 @@ func (a *App) handleSavingsAccount(w http.ResponseWriter, r *http.Request) error
 	}{base, sc})
 }
 
-// balanceAge says how old an account's latest recorded balance is.
-// An account whose only balance is its opening one says when it opened.
+// balanceAge says how old an account's latest recorded balance is. One
+// past its reminder interval says it's out of date; otherwise an account
+// whose only balance is its opening one says when it opened.
 func balanceAge(st ledger.Status) string {
+	if st.DaysSince < 0 {
+		return "No balance yet"
+	}
+	if st.Due {
+		return "Balance " + ageSpan(st.DaysSince) + " out of date"
+	}
 	verb := "Updated"
 	if st.Opened {
 		verb = "Opened"
 	}
-	switch {
-	case st.DaysSince < 0:
-		return "No balance yet"
-	case st.DaysSince == 0:
+	switch st.DaysSince {
+	case 0:
 		return verb + " today"
-	case st.DaysSince == 1:
+	case 1:
 		return verb + " yesterday"
-	case st.DaysSince < 60:
-		return fmt.Sprintf("%s %d days ago", verb, st.DaysSince)
-	case st.DaysSince < 730:
-		return fmt.Sprintf("%s %d months ago", verb, st.DaysSince/30)
 	}
-	return fmt.Sprintf("%s %d years ago", verb, st.DaysSince/365)
+	return verb + " " + ageSpan(st.DaysSince) + " ago"
+}
+
+// ageSpan is a number of days in words: "30 days", "3 months", "2 years".
+func ageSpan(days int) string {
+	switch {
+	case days == 1:
+		return "1 day"
+	case days < 60:
+		return fmt.Sprintf("%d days", days)
+	case days < 730:
+		return fmt.Sprintf("%d months", days/30)
+	}
+	return fmt.Sprintf("%d years", days/365)
 }
 
 func (a *App) handleImport(w http.ResponseWriter, r *http.Request) error {
