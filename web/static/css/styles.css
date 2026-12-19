@@ -2204,6 +2204,9 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
   margin: 0 0 14px; font-size: 13px;
   background: var(--bill-soft); border: 1px solid var(--bill); border-left-width: 4px; border-radius: var(--r);
 }
+/* The first box sits under the steps; the progress bar between them is
+   hidden once categorising is done, so the gap can't come from it. */
+.cat-pipeline + .progress-bar + .review-dups { margin-top: 14px; }
 .review-dups summary {
   display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
   cursor: pointer; list-style: none; color: var(--text);
