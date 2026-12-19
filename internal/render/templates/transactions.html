@@ -58,9 +58,19 @@
         <option value="income"{{if eq .FiltersType "income"}} selected{{end}}>Income</option>
         <option value="transfer"{{if eq .FiltersType "transfer"}} selected{{end}}>Transfers</option>
         <option value="recurring"{{if eq .FiltersType "recurring"}} selected{{end}}>Recurring</option>
+        <option value="unlinked"{{if eq .FiltersType "unlinked"}} selected{{end}}>Unlinked transfers</option>
       </select>
     </form>
   </div>
+
+  {{if eq .FiltersType "unlinked"}}
+  <p class="tx-notice">Transfers with no other side linked. Where the same money shows up in another account, link it and the two show as one transfer. Ones with no match are usually to an account with no transactions imported.</p>
+  {{else if .Unlinked}}
+  <a class="tx-notice tx-notice-link" href="/transactions?period={{.Period}}&type=unlinked{{if .SelectedAcc}}&account={{.SelectedAcc}}{{end}}">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <span>{{if eq .Unlinked 1}}1 transfer isn't{{else}}{{.Unlinked}} transfers aren't{{end}} linked to their other side</span>
+    <span class="tx-notice-go">Review</span></a>
+  {{end}}
 
   <script nonce="{{$.Nonce}}">window.__CAT_OPTIONS__ = [{{range .Categories}}{id: "{{.ID}}", name: "{{.Name}}", internal: {{if eq .Type "internal"}}true{{else}}false{{end}}},{{end}}];</script>
   <script nonce="{{$.Nonce}}">window.__ACCOUNT_OPTIONS__ = [{{range .Accounts}}{id: "{{.ID}}", name: "{{.Name}}", type: "{{.Type}}"},{{end}}];</script>

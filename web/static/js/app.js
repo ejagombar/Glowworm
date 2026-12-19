@@ -4389,6 +4389,21 @@ document.addEventListener("DOMContentLoaded", () => {
     tr.classList.add("editing");
     openEditor(tr, id);
   };
+  // Unlinked transfers: link a row to its likely other side.
+  body.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-link-tx]");
+    if (!btn) return;
+    btn.disabled = true;
+    fetch(`/api/v1/transactions/${encodeURIComponent(btn.dataset.linkTx)}/link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+      body: JSON.stringify({ counterpart_id: btn.dataset.linkTo }),
+    }).then(async (r) => {
+      if (!r.ok) { toast(await apiErrorText(r, "Could not link")); btn.disabled = false; return; }
+      toast("Transfer linked");
+      location.reload();
+    }).catch(() => { toast("Could not link"); btn.disabled = false; });
+  });
   body.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-edit-tx]");
     if (!btn) return;

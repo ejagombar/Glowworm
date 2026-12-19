@@ -961,6 +961,25 @@ body.dragging-widget { user-select: none; cursor: grabbing; }
 .badge-transfer { background: var(--transfer-soft); color: var(--transfer); }
 .badge-recurring { background: var(--bill-soft); color: var(--bill); }
 .badge-linked { background: var(--transfer-soft); color: var(--transfer); }
+/* Unlinked transfers: a notice above the list, and each row's likely
+   other side with a button to link it. */
+.tx-notice {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2);
+  color: var(--text-2); font-size: 13px;
+}
+.tx-notice .icon { width: 16px; height: 16px; flex: none; color: var(--transfer); }
+.tx-notice-link { text-decoration: none; color: var(--text); }
+.tx-notice-link:hover { border-color: var(--muted-2); }
+.tx-notice-link > span:not(.tx-notice-go) { flex: 1; min-width: 0; }
+.tx-notice-go { color: var(--primary); font-weight: 600; white-space: nowrap; }
+.tx-match {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px;
+  padding: 6px 8px; border-radius: var(--r); background: var(--transfer-soft);
+  font-size: 12px; color: var(--text-2);
+}
+.tx-match-text { flex: 1; min-width: 0; }
+.tx-match.none { background: none; padding: 0; color: var(--muted); }
 .badge-btn {
   border: none; padding: 2px 6px; cursor: pointer;
   font: inherit; font-size: 10.5px; font-weight: 600; letter-spacing: 0.03em;

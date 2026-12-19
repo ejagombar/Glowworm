@@ -586,6 +586,13 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		rows = rows[:transactionsPageSize]
 		hasMore = true
 	}
+	if err := a.findTransferMatches(f, rows); err != nil {
+		return err
+	}
+	unlinked, err := a.Repos.Transactions.CountUnlinkedTransfers(accountID, base.PeriodFrom, base.PeriodTo)
+	if err != nil {
+		return err
+	}
 	// Spending accounts lead; savings accounts sit apart, smaller.
 	var spending, saving []*accountCard
 	for _, c := range cards {
@@ -611,14 +618,36 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		HasMore      bool
 		NextOffset   int
 		Sort, Dir    string
+		Unlinked     int
 	}{
 		viewBase: base, Accounts: cards, Spending: spending, Saving: saving, Rows: rows, Categories: cats,
 		SelectedAcc: accountID, SelectedName: selectedName,
 		FiltersQ: f.Q, FiltersCat: f.CategoryID, FiltersType: f.Type,
 		Today: a.Clock.Today(), HasMore: hasMore, NextOffset: len(rows),
-		Sort: sortKey, Dir: sortDir,
+		Sort: sortKey, Dir: sortDir, Unlinked: unlinked,
 	}
 	return a.Render.Render(w, "transactions", data)
+}
+
+// findTransferMatches gives each row of the unlinked transfers view its
+// likely other side: the same amount (within 1%) the other way, in another
+// account, within a week (transfers.Suggestion.Close), not yet linked.
+// Other views are left alone.
+func (a *App) findTransferMatches(f repos.ListFilter, rows []*repos.DisplayRow) error {
+	if f.Type != repos.UnlinkedTransfers {
+		return nil
+	}
+	for _, row := range rows {
+		row.Checked = true
+		sugs, err := a.Transfers.Suggestions(row.Rep.ID)
+		if err != nil {
+			return err
+		}
+		if len(sugs) > 0 && sugs[0].Close {
+			row.Match = sugs[0].Tx
+		}
+	}
+	return nil
 }
 
 // txSortParams reads the table's column sort; "" means the default (newest
@@ -682,6 +711,9 @@ func (a *App) handleTransactionsRows(w http.ResponseWriter, r *http.Request) err
 	}
 	if end < len(allRows) {
 		w.Header().Set("X-Has-More", "1")
+	}
+	if err := a.findTransferMatches(f, allRows[offset:end]); err != nil {
+		return err
 	}
 	w.Header().Set("X-Next-Offset", strconv.Itoa(end))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

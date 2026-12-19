@@ -9,7 +9,11 @@
     {{if eq $row.Kind "linked"}}<span class="badge badge-linked" title="Matched with the other side of this transfer">Linked</span>{{end}}
     {{if and $stmt $t.TransferID}}<span class="badge badge-linked" tabindex="0" title="{{if $t.Counterparty}}{{$t.Counterparty}}{{else}}Transfer between your accounts{{end}}">Transfer</span>{{end}}
     {{if $t.RecurringKey}}<button type="button" class="badge badge-recurring badge-btn" data-recurring-key="{{$t.RecurringKey}}" title="View all related transactions">Recurring</button>{{end}}
-  </div><div class="cell-cat-inline">{{dateCell $t.Date}} · {{$cat}}</div></td>
+  </div><div class="cell-cat-inline">{{dateCell $t.Date}} · {{$cat}}</div>
+  {{if $row.Checked}}{{with $row.Match}}
+  <div class="tx-match"><span class="tx-match-text">Likely other side: <strong>{{.Description}}</strong> · {{.AccountName}} · {{dateCell .Date}} · {{money .AmountMinor $cur}}</span>
+    <button type="button" class="btn btn-primary btn-xs" data-link-tx="{{$t.ID}}" data-link-to="{{.ID}}">Link</button></div>
+  {{else}}<div class="tx-match none">No matching transaction in another account</div>{{end}}{{end}}</td>
   <td class="cell-cat">{{$cat}}</td>
   {{if not $stmt}}
   <td>{{if eq $row.Kind "linked"}}{{$row.Source}} → {{$row.Destination}}{{else}}{{$t.AccountName}}{{end}}</td>

@@ -109,6 +109,8 @@ func (f ListFilter) where() (string, []any) {
 	switch f.Type {
 	case "recurring":
 		w += ` AND t.recurring_key IS NOT NULL`
+	case UnlinkedTransfers:
+		w += ` AND t.type = 'transfer' AND t.transfer_id IS NULL`
 	case core.TypeExpense, core.TypeIncome, core.TypeTransfer, core.TypeReturn:
 		w += ` AND t.type = ?`
 		args = append(args, f.Type)
@@ -454,6 +456,18 @@ func (r *Transactions) UnlinkedTxs() ([]*core.Transaction, error) {
 	return r.enrich(rows)
 }
 
+// UnlinkedTransfers is ListFilter.Type for transfers with no other side
+// linked: marked Internal transfer, its pair not found or not imported.
+const UnlinkedTransfers = "unlinked"
+
+// CountUnlinkedTransfers counts those in from..to, in one account or all.
+func (r *Transactions) CountUnlinkedTransfers(accountID, from, to string) (int, error) {
+	w, args := ListFilter{AccountID: accountID, Type: UnlinkedTransfers, From: from, To: to}.where()
+	var n int
+	err := r.DB.QueryRow(`SELECT COUNT(*) FROM transactions t`+w, args...).Scan(&n)
+	return n, err
+}
+
 func (r *Transactions) CountByAccount(from, to string) (map[string]int, error) {
 	q := `SELECT account_id, COUNT(*) FROM transactions WHERE deleted_at IS NULL`
 	var args []any
@@ -533,6 +547,10 @@ func (r *Transactions) RecurringSeries(key string) ([]*core.Transaction, error) 
 }
 
 type DisplayRow struct {
+	// Checked says the row was looked for a match (the unlinked transfers
+	// view), and Match is the likely other side of its transfer, if any.
+	Checked     bool                `json:"-"`
+	Match       *core.Transaction   `json:"-"`
 	Kind        string              `json:"kind"`
 	Tx          *core.Transaction   `json:"-"`
 	Members     []*core.Transaction `json:"-"`
