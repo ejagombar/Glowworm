@@ -187,6 +187,14 @@ html:has(.app.shell), html:has(.app.shell) body { overflow: hidden; }
   left: env(safe-area-inset-left); right: env(safe-area-inset-right);
   height: var(--app-h); min-height: 0;
   display: flex; flex-direction: column;
+  /* Clear of the status bar. Normally the home screen app starts below it
+     and this is 0, but coming back to it iOS sometimes runs the page up
+     behind the status bar, which then covers the masthead's top row.
+     --status-gap is app.js's measure of that, for when iOS doesn't report
+     it as a safe area. The band shows the masthead's colour, like the bar. */
+  --status-band: max(env(safe-area-inset-top), var(--status-gap, 0px));
+  padding-top: var(--status-band);
+  background: linear-gradient(var(--surface), var(--surface)) top / 100% var(--status-band) no-repeat;
 }
 .app.shell > .main { flex: 1; min-height: 0; overflow-x: clip; } /* a page swiped sideways stays inside it */
 .app.shell .masthead, .app.shell > .conn-banner { flex: none; }
@@ -280,12 +288,14 @@ html:has(.app.shell), html:has(.app.shell) body { overflow: hidden; }
 .period-custom-head { font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 7px; }
 .period-custom-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 9px; }
 .period-custom-fields label { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 11.5px; color: var(--muted); }
-.period-custom input[type="date"] {
+.period-custom .date-box-text {
   width: 100%; min-width: 0; border: 1px solid var(--line-2); border-radius: 3px;
   background: var(--surface); color: var(--text);
   font-family: var(--mono); font-size: 11.5px; padding: 5px 6px; outline: none;
 }
-.period-custom input[type="date"]:focus { border-color: var(--primary); }
+.period-custom .date-box-text:focus { border-color: var(--primary); }
+.period-custom .date-box-btn { width: 26px; }
+.period-custom .date-box > .date-box-text { padding-right: 26px; }
 .period-custom .btn { width: 100%; justify-content: center; }
 
 .masthead-actions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: 12px; align-self: stretch; }
@@ -294,6 +304,12 @@ html:has(.app.shell), html:has(.app.shell) body { overflow: hidden; }
 /* Hidden amounts: the text stays (so nothing moves) but is see-through, with
    the same redaction bar over every value whatever its size. */
 body.privacy .stat-value:not(.no-blur):not(:empty),
+body.privacy .holdings-list .num:not(:empty),
+body.privacy .holding-detail:not(:empty),
+body.privacy .holding-stats dd:not(:empty),
+body.privacy .holding-event-amount:not(:empty),
+body.privacy .savings-card-balance:not(:empty),
+body.privacy .savings-card-summary .num:not(:empty),
 body.privacy .account-balance:not(.no-blur):not(:empty),
 body.privacy .cat-amount:not(.no-blur):not(:empty),
 body.privacy .num-value:not(.no-blur):not(:empty),
@@ -304,9 +320,13 @@ body.privacy .account-row p:not(.no-blur):not(:empty),
 body.privacy .settings-account-balance:not(.no-blur):not(:empty),
 body.privacy .settings-account-opening:not(.no-blur):not(:empty),
 body.privacy .valuation-value:not(.no-blur):not(:empty),
+body.privacy .valuation-diff:not(.no-blur):not(:empty),
+body.privacy .savings-returns .num:not(.no-blur):not(:empty),
 body.privacy .balance-panel-now:not(.no-blur):not(:empty),
 body.privacy .valuation-compare:not(.no-blur):not(:empty),
 body.privacy .table-widget td.num:not(.no-blur):not(:empty),
+body.privacy .recon-table td.num:not(.no-blur):not(:empty),
+body.privacy .recon-table td .num:not(.no-blur):not(:empty),
 body.privacy .chart-hover-tip .chart-tip-value:not(.no-blur):not(:empty) {
   position: relative; color: transparent !important; text-shadow: none;
 }
@@ -321,9 +341,13 @@ body.privacy .account-row p:not(.no-blur):not(:empty) *,
 body.privacy .settings-account-balance:not(.no-blur):not(:empty) *,
 body.privacy .settings-account-opening:not(.no-blur):not(:empty) *,
 body.privacy .valuation-value:not(.no-blur):not(:empty) *,
+body.privacy .valuation-diff:not(.no-blur):not(:empty) *,
+body.privacy .savings-returns .num:not(.no-blur):not(:empty) *,
 body.privacy .balance-panel-now:not(.no-blur):not(:empty) *,
 body.privacy .valuation-compare:not(.no-blur):not(:empty) *,
 body.privacy .table-widget td.num:not(.no-blur):not(:empty) *,
+body.privacy .recon-table td.num:not(.no-blur):not(:empty) *,
+body.privacy .recon-table td .num:not(.no-blur):not(:empty) *,
 body.privacy .chart-hover-tip .chart-tip-value:not(.no-blur):not(:empty) * { color: transparent !important; visibility: hidden; }
 body.privacy .stat-value:not(.no-blur):not(:empty)::after,
 body.privacy .account-balance:not(.no-blur):not(:empty)::after,
@@ -336,9 +360,13 @@ body.privacy .account-row p:not(.no-blur):not(:empty)::after,
 body.privacy .settings-account-balance:not(.no-blur):not(:empty)::after,
 body.privacy .settings-account-opening:not(.no-blur):not(:empty)::after,
 body.privacy .valuation-value:not(.no-blur):not(:empty)::after,
+body.privacy .valuation-diff:not(.no-blur):not(:empty)::after,
+body.privacy .savings-returns .num:not(.no-blur):not(:empty)::after,
 body.privacy .balance-panel-now:not(.no-blur):not(:empty)::after,
 body.privacy .valuation-compare:not(.no-blur):not(:empty)::after,
 body.privacy .table-widget td.num:not(.no-blur):not(:empty)::after,
+body.privacy .recon-table td.num:not(.no-blur):not(:empty)::after,
+body.privacy .recon-table td .num:not(.no-blur):not(:empty)::after,
 body.privacy .chart-hover-tip .chart-tip-value:not(.no-blur):not(:empty)::after {
   /* Figure spaces struck through with a thick line: a bar of fixed width that
      follows the value's own alignment and size. */
@@ -665,13 +693,6 @@ body:not(:has(> #pageEnd)) > .app { display: none; }
   background: var(--surface);
   padding: 13px 15px;
 }
-.stat-icon {
-  position: absolute; top: 12px; right: 12px;
-  width: 26px; height: 26px; border-radius: 3px;
-  background: var(--surface-3); color: var(--text-2);
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.stat-icon .icon { width: 14px; height: 14px; }
 .stat-card.compact { padding: 12px 14px; }
 .stat-card.compact .stat-label { margin-bottom: 5px; }
 .stat-card.compact .stat-value { font-size: 19px; }
@@ -751,19 +772,23 @@ body:not(:has(> #pageEnd)) > .app { display: none; }
 }
 .widgets-grid .pie-wrap { flex: 1; min-height: 0; align-content: center; }
 /* A long key scrolls inside the widget instead of being cut off. */
-.widgets-grid .pie-legend { max-height: 100%; overflow-y: auto; padding-right: 4px; }
-.widgets-grid .pie-chart { flex: 1 1 120px; min-width: 90px; min-height: 0; height: 100%; max-width: 100%; }
+/* The key takes the width its text needs and the pie the rest; past that
+   a long name is cut short rather than pushing the key sideways. */
+.widgets-grid .pie-legend { flex: 0 1 auto; min-width: 0; max-height: 100%; overflow-x: hidden; overflow-y: auto; padding-right: 4px; }
+.widgets-grid .pie-legend-row span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widgets-grid .pie-legend-val { flex: none; }
+.widgets-grid .pie-chart { flex: 1 1 90px; min-width: 90px; min-height: 0; height: 100%; max-width: 100%; }
 .widgets-grid .pie-chart svg { display: block; width: 100%; height: 100%; }
 .widget-actions { display: flex; align-items: center; gap: 5px; opacity: 0; transition: opacity 0.14s; }
 
-.widgets-grid.editing .widget { outline: 1px dashed var(--line-2); outline-offset: -1px; cursor: grab; touch-action: none; }
-.widgets-grid.editing .widget:hover { outline-color: var(--primary); }
-.widgets-grid.editing .widget-actions { opacity: 1; }
+.pinned-board.editing .widget, .pinned-board.editing .dash-layout { outline: 1px dashed var(--line-2); outline-offset: -1px; cursor: grab; touch-action: none; }
+.pinned-board.editing .widget:hover, .pinned-board.editing .dash-layout:hover { outline-color: var(--primary); }
+.pinned-board.editing .widget-actions { opacity: 1; }
 .widget.dragging { opacity: 0.35; }
-.widgets-grid.editing .widget.drop-target { outline: 2px solid var(--primary); outline-offset: -2px; }
+.pinned-board.editing .drop-target { outline: 2px solid var(--primary); outline-offset: -2px; }
 
 .resize-handle { position: absolute; z-index: 3; touch-action: none; display: none; }
-.widgets-grid.editing .resize-handle { display: block; }
+.pinned-board.editing .resize-handle { display: block; }
 .rh-w { left: 0; top: 0; bottom: 0; width: 12px; cursor: ew-resize; }
 .rh-e { right: 0; top: 0; bottom: 0; width: 12px; cursor: ew-resize; }
 .rh-s { left: 0; right: 0; bottom: 0; height: 12px; cursor: ns-resize; }
@@ -936,6 +961,25 @@ body.dragging-widget { user-select: none; cursor: grabbing; }
 .badge-transfer { background: var(--transfer-soft); color: var(--transfer); }
 .badge-recurring { background: var(--bill-soft); color: var(--bill); }
 .badge-linked { background: var(--transfer-soft); color: var(--transfer); }
+/* Unlinked transfers: a notice above the list, and each row's likely
+   other side with a button to link it. */
+.tx-notice {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2);
+  color: var(--text-2); font-size: 13px;
+}
+.tx-notice .icon { width: 16px; height: 16px; flex: none; color: var(--transfer); }
+.tx-notice-link { text-decoration: none; color: var(--text); }
+.tx-notice-link:hover { border-color: var(--muted-2); }
+.tx-notice-link > span:not(.tx-notice-go) { flex: 1; min-width: 0; }
+.tx-notice-go { color: var(--primary); font-weight: 600; white-space: nowrap; }
+.tx-match {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px;
+  padding: 6px 8px; border-radius: var(--r); background: var(--transfer-soft);
+  font-size: 12px; color: var(--text-2);
+}
+.tx-match-text { flex: 1; min-width: 0; }
+.tx-match.none { background: none; padding: 0; color: var(--muted); }
 .badge-btn {
   border: none; padding: 2px 6px; cursor: pointer;
   font: inherit; font-size: 10.5px; font-weight: 600; letter-spacing: 0.03em;
@@ -1191,6 +1235,29 @@ textarea.field { display: block; resize: vertical; min-height: 64px; line-height
 .account-balance.neg { color: var(--expense); }
 .account-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .account-tx-panel { margin-top: 0; }
+/* Savings accounts on Transactions: a quieter row of chips under the
+   spending accounts, set apart by its label. */
+.accounts-grid:has(+ .accounts-minor) { margin-bottom: 10px; }
+.accounts-minor {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 20px; font-size: 12.5px;
+}
+.accounts-minor-label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px; }
+.account-chip {
+  display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%;
+  padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--text-2); text-decoration: none;
+  transition: border-color 0.12s, background 0.12s;
+}
+.account-chip:hover { border-color: var(--muted-2); }
+.account-chip.selected { border-color: var(--primary); background: var(--primary-soft); color: var(--text); }
+.account-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-chip-balance { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+.account-chip-balance.neg { color: var(--expense); }
+@media (max-width: 900px) {
+  .accounts-minor { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 14px; }
+  .account-chip { flex: none; }
+}
 
 .dropzone {
   border: 1px dashed var(--line-2); border-radius: var(--r);
@@ -1355,7 +1422,7 @@ textarea.field { display: block; resize: vertical; min-height: 64px; line-height
 .balance-update { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; }
 .balance-update .field-unit { min-width: 0; }
 .balance-update .field-unit .field { min-width: 0; width: 100%; }
-.balance-update input[type="date"].field { width: auto; }
+.balance-update .date-box { width: 140px; }
 .valuation-history { margin-top: 10px; }
 .valuation-history summary { cursor: pointer; font-size: 12.5px; padding: 4px 0; }
 .valuation-history .valuation-list { margin: 6px 0 0; }
@@ -1370,6 +1437,17 @@ textarea.field { display: block; resize: vertical; min-height: 64px; line-height
 .valuation-list li + li { border-top: 1px solid var(--line); }
 .valuation-date { color: var(--muted); min-width: 96px; }
 .valuation-value { flex: 1; font-family: var(--mono); }
+.valuation-diff { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+/* A narrow phone: the date over the value, so the row fits. */
+@media (max-width: 400px) {
+  .valuation-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; }
+  .valuation-date { min-width: 0; grid-column: 1; grid-row: 1; font-size: 12px; }
+  .valuation-value { grid-column: 1; grid-row: 2; }
+  .valuation-diff { grid-column: 2; grid-row: 1 / 3; }
+  .valuation-list li > .widget-btn { grid-column: 3; grid-row: 1 / 3; }
+}
+.valuation-diff.pos, .valuation-diff.ok { color: var(--primary); }
+.valuation-diff.neg, .valuation-diff.bad { color: var(--danger); }
 .setting-block {
   grid-column: span 4;
   background: var(--surface);
@@ -1971,13 +2049,6 @@ html.scroll-locked, html.scroll-locked body { overscroll-behavior: none; }
 .date-preview-ok { color: var(--primary); }
 .date-preview-fail { color: var(--expense); }
 
-.ai-progress { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 4px; }
-.ai-progress-head { font-weight: 600; display: flex; align-items: center; gap: 8px; }
-.ai-progress-steps { list-style: none; padding: 0; margin: 10px 0 6px; display: flex; flex-direction: column; gap: 4px; }
-.ai-progress-steps li { color: var(--muted); font-size: 13px; padding-left: 18px; position: relative; }
-.ai-progress-steps li::before { content: "·"; position: absolute; left: 6px; }
-.ai-progress-steps li.active { color: var(--text); font-weight: 500; }
-.ai-progress-steps li.active::before { content: "▸"; color: var(--primary); }
 /* 100vh on iOS is the height with the toolbars hidden, taller than the
    screen while they show, so the page would scroll; dvh is what's visible.
    These pages are one card that fits: no rubber-band bounce either. */
@@ -2037,16 +2108,9 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 }
 
 #view-import.import-active .import-idle { display: none; }
-.ai-review-banner {
-  border: 1px solid var(--line); border-left: 3px solid var(--transfer);
-  background: var(--transfer-soft); border-radius: var(--r);
-  padding: 9px 12px; margin: 0 0 12px; font-size: 12.5px; color: var(--text-2);
-}
-.ai-review-banner strong { color: var(--text); }
 .map-fields { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r); margin: 6px 0 14px; }
 .map-field { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px; padding: 13px 14px; }
 .map-field + .map-field { border-top: 1px solid var(--line); }
-.map-field.mapping-changed { background: var(--transfer-soft); }
 /* An unset optional column reads as a placeholder, not a choice. */
 .map-field select:has(> option[value=""]:checked) { color: var(--muted-2); }
 .map-field select option { color: var(--text); }
@@ -2069,6 +2133,10 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .map-amount-preview ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content max-content max-content; align-items: center; gap: 6px 8px; font-size: 13px; }
 .map-amount-preview li { display: contents; }
 .map-amount-preview .date-raw { justify-self: end; }
+.map-kind-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 220px); align-items: center; gap: 6px 10px; max-width: 360px; }
+.map-kind-list li { display: contents; }
+.map-kind-value { font-size: 12.5px; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-kind-hint { font-size: 12px; margin: 6px 0 0; max-width: 360px; }
 .map-fx-row { display: flex; align-items: center; gap: 8px; font-size: 13px; font-family: var(--mono); margin-bottom: 6px; }
 .map-fx-row .field { width: 130px; }
 .map-orig summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); }
@@ -2178,6 +2246,9 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
   margin: 0 0 14px; font-size: 13px;
   background: var(--bill-soft); border: 1px solid var(--bill); border-left-width: 4px; border-radius: var(--r);
 }
+/* The first box sits under the steps; the progress bar between them is
+   hidden once categorising is done, so the gap can't come from it. */
+.cat-pipeline + .progress-bar + .review-dups { margin-top: 14px; }
 .review-dups summary {
   display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
   cursor: pointer; list-style: none; color: var(--text);
@@ -2187,9 +2258,15 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .review-dups summary > span { flex: 1; }
 .review-dups summary strong { color: var(--bill); }
 .review-dups-sub { display: block; color: var(--text-2); margin-top: 2px; }
+.review-investment-row td { padding-top: 0; }
+tr:has(+ .review-investment-row) td { border-bottom: 0; }
+.review-investment { display: block; width: 100%; max-width: 420px; }
 .review-dups .review-dups-chev { transition: transform .15s; }
 .review-dups[open] .review-dups-chev { transform: rotate(180deg); }
 .review-dups .tx-table { margin: 0 12px 10px; width: calc(100% - 24px); background: var(--surface); }
+/* Buys and sells: not a problem, just set apart from what needs a category. */
+.review-trades { background: var(--surface-2, var(--surface)); border-color: var(--line); border-left-width: 1px; }
+.review-trades summary > .icon, .review-trades summary strong { color: var(--text); }
 .review-footer {
   display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap;
   margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line);
@@ -2263,14 +2340,31 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
   .masthead .tabnav-item .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .masthead .tabnav-item { position: relative; }
   .masthead .tab-dot { position: absolute; top: 4px; left: calc(50% + 6px); min-width: 15px; height: 15px; font-size: 9.5px; }
-  .masthead .period-wrap { margin-left: auto; }
+  /* The date range takes what's left of the row, never pushing the
+     settings onto a row of their own; a long range shortens. */
+  .masthead .period-wrap { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+  .masthead .period-trigger { max-width: 100%; }
+  /* Its menu hangs from the masthead's right edge, within the screen. */
+  .masthead .period-wrap { position: static; }
+  .masthead .period-menu { top: calc(var(--masthead-row) - 6px); right: 10px; width: min(288px, calc(100% - 20px)); }
   .content { padding-top: 12px; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   .content:has(#view-queries.active) { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
   .app.shell .content:has(#view-queries.active) { overflow: hidden; }
   #view-queries.active { min-height: 0; }
   /* With the keyboard up it covers the home indicator's strip. */
   html.kb-fit .content:has(#view-queries.active) { padding-bottom: 8px; }
+  /* An external keyboard: only iOS's bar (arrows and Done) covers the
+     bottom, over the home indicator's strip (app.js, kb-bar). */
+  html.kb-fit.kb-bar .content:has(#view-queries.active) { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
   .toast { bottom: calc(16px + env(safe-area-inset-bottom)); }
+
+  /* The narrowest phones keep the worm and drop its name, so the date
+     range and settings stay on the masthead's one row. */
+  @media (max-width: 359px) {
+    .masthead .brand-name { display: none; }
+    .masthead .brand { margin-right: 0; }
+    .masthead-actions { margin-left: 8px; }
+  }
 
   /* The filters right below say the same; the heading keeps its button. */
   #accountsTxSub { display: none; }
@@ -2309,9 +2403,6 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
   .tx-editor { flex-direction: column; align-items: stretch; }
   .tx-field, .tx-field.grow { min-width: 0; }
   .tx-field .field, .tx-editor .tx-field select.field { min-width: 0; width: 100%; }
-  /* Phone date pickers keep an intrinsic width that ignores width: 100%. */
-  input[type="date"].field { -webkit-appearance: none; appearance: none; display: block; max-width: 100%; box-sizing: border-box; }
-  input[type="date"].field::-webkit-date-and-time-value { text-align: left; }
   .tx-editor-actions { margin-left: 0; justify-content: flex-end; }
   .tx-editor-row td { padding: 0 8px 10px !important; }
   .modal-foot { flex-wrap: wrap; }
@@ -2320,7 +2411,7 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
   .balance-update { grid-template-columns: 1fr auto; }
   .balance-update .field-unit { grid-column: 1 / -1; }
   .balance-update .btn { justify-content: center; }
-  .balance-update input[type="date"].field { width: 100%; }
+  .balance-update .date-box { width: 100%; }
 }
 /* Touch screens can't hover, so controls that appear on hover stay visible. */
 @media (hover: none) {
@@ -2367,21 +2458,26 @@ html:has(.login-shell), html:has(.login-shell) body { overscroll-behavior: none;
 .stat-card-cta .icon { width: 12px; height: 12px; }
 .reconcile-panel { margin-top: 12px; }
 
-/* An empty date box: Safari draws it with no height, and every browser
-   shows nothing useful, so it keeps a text box's height and says
-   "Select date" until a date is picked. */
-input[type="date"].field { min-height: 34px; }
-.date-field { position: relative; }
-.date-field > input[type="date"].field { width: 100%; box-sizing: border-box; }
-.date-field-prompt {
-  position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
-  font-size: 13px; color: var(--muted-2); pointer-events: none;
+/* Date boxes (enhanceDateInput in app.js): a dd/mm/yyyy text box with a
+   calendar button. The real date input sits hidden under the button, where
+   the browser opens its picker, or over the whole box on a touch screen so
+   a tap opens the phone's picker. */
+.date-box { position: relative; display: block; min-width: 0; }
+.date-box > .date-box-text { width: 100%; box-sizing: border-box; padding-right: 34px; font-variant-numeric: tabular-nums; }
+.date-box.invalid > .date-box-text { border-color: var(--expense); }
+.date-box-btn {
+  position: absolute; right: 1px; top: 1px; bottom: 1px; width: 32px;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 0 3px 3px 0;
 }
-.date-field:not(.is-empty) .date-field-prompt { display: none; }
-.date-field.is-empty input::-webkit-datetime-edit { color: transparent; }
-@media (pointer: fine) {
-  .date-field.is-empty:focus-within .date-field-prompt { display: none; }
-  .date-field.is-empty input:focus::-webkit-datetime-edit { color: inherit; }
+.date-box-btn:hover { color: var(--primary); }
+.date-box-btn .icon { width: 15px; height: 15px; }
+.date-box > .date-box-native {
+  position: absolute; right: 0; bottom: 0; width: 32px; height: 100%;
+  margin: 0; padding: 0; border: 0; min-height: 0; opacity: 0; pointer-events: none;
+}
+@media (pointer: coarse) {
+  .date-box > .date-box-native { left: 0; width: 100%; pointer-events: auto; z-index: 1; }
 }
 
 /* Savings tab: details and how old each balance is. */
@@ -2408,3 +2504,209 @@ input[type="date"].field { min-height: 34px; }
 .update-note p { margin: 0 0 6px; font-size: 13px; line-height: 1.45; }
 .update-note p:last-child { margin-bottom: 0; }
 .update-note code { user-select: all; }
+
+/* PDF imports: reading each statement, then checking what was read. */
+.pdf-files, .pdf-statement-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.pdf-files li { display: flex; justify-content: space-between; gap: 12px; align-items: center; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.pdf-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pdf-file-state { display: inline-flex; align-items: center; gap: 6px; flex: none; text-align: right; }
+.pdf-files li.done .pdf-file-state { color: var(--text); }
+.pdf-files li.failed { flex-wrap: wrap; }
+.pdf-files li.failed .pdf-file-state { color: var(--danger); flex: 1 1 auto; justify-content: flex-end; text-align: left; }
+.pdf-files li.done .icon { color: var(--primary); }
+.pdf-statements { margin: 12px 0 4px; }
+.pdf-statement-list li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.pdf-statement-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.pdf-statement-head strong { overflow-wrap: anywhere; }
+.pdf-check { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; }
+.pdf-check .icon { flex: none; margin-top: 2px; }
+.pdf-check.ok .icon { color: var(--primary); }
+.pdf-check.bad { color: var(--danger); }
+.pdf-rows { margin-top: 10px; font-size: 13px; }
+.pdf-rows summary { cursor: pointer; color: var(--primary); }
+.pdf-rows .pdf-rows-file th { text-align: left; padding-top: 12px; font-weight: 600; }
+
+/* History: statement checks. */
+.recon-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.recon-panel { padding: 14px 16px; min-width: 0; }
+.recon-panel h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.recon-note { margin: -4px 0 8px; font-size: 12px; }
+.recon-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.recon-table th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.recon-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.recon-table tr:last-child td { border-bottom: 0; }
+.recon-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recon-name { font-weight: 500; }
+.recon-name > span:last-child { overflow-wrap: anywhere; }
+.recon-name .account-dot { display: inline-block; margin-right: 8px; vertical-align: 1px; }
+.recon-sub { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.recon-none { color: var(--muted); font-style: italic; }
+.recon-none .link { font-style: normal; }
+.recon-status { white-space: nowrap; }
+.recon-status .icon { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; }
+.recon-status.ok { color: var(--primary); }
+.recon-status.bad { color: var(--danger); }
+.recon-growth.pos { color: var(--primary); }
+.recon-growth.neg { color: var(--danger); }
+.stat-value.bad { color: var(--danger); }
+@media (max-width: 520px) {
+  .recon-tables { grid-template-columns: 1fr; }
+  .recon-panel { padding: 12px; }
+  .recon-table .recon-expected { display: none; }
+  .recon-table th, .recon-table td { padding: 7px 5px; }
+}
+
+/* Savings: what the balances say an account has made beyond transfers. */
+.savings-returns { margin: 2px 0 12px; font-size: 13px; }
+.savings-returns-table { border-collapse: collapse; }
+.savings-returns-table th, .savings-returns-table td { padding: 2px 0; text-align: right; font-weight: 400; }
+.savings-returns-table th + th, .savings-returns-table td + td, .savings-returns-table th + td { padding-left: 22px; }
+.savings-returns-table thead th { font-size: 11px; color: var(--muted); line-height: 1.25; vertical-align: bottom; }
+.savings-returns-table thead th .muted { display: block; }
+.savings-returns-table tbody th { text-align: left; color: var(--muted); font-size: 12px; }
+.savings-returns-table tr.total th, .savings-returns-table tr.total td { border-top: 1px solid var(--line); padding-top: 4px; font-weight: 600; }
+.savings-returns-table tr.total th { color: var(--text); }
+.savings-returns .num { font-family: var(--mono); white-space: nowrap; }
+.savings-returns-pending { margin: 6px 0 0; font-size: 12px; }
+.savings-returns .pos { color: var(--primary); }
+.savings-returns .neg { color: var(--danger); }
+
+/* Savings: each account opens its own page (savings_account.html), and
+   each of its investments one more (savings_holding.html). */
+a.savings-link { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+a.savings-link:hover { border-color: var(--line-strong, var(--line)); }
+a.savings-link:active { background: var(--surface-2); }
+.savings-card-go { width: 18px; height: 18px; color: var(--muted); flex: none; }
+.savings-card-balance { font-family: var(--mono); font-size: 22px; font-weight: 600; }
+.savings-card-summary { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; }
+.savings-card-summary .num { font-family: var(--mono); white-space: nowrap; }
+.savings-card-summary .pos { color: var(--primary); }
+.savings-card-summary .neg { color: var(--danger); }
+.back-btn { flex: none; margin-right: 4px; }
+.back-btn .icon { width: 18px; height: 18px; }
+.savings-detail-title { flex: 1; min-width: 0; }
+.savings-detail-head.is-stacked { align-items: flex-start; }
+.savings-detail-head.is-stacked h2 { line-height: 1.3; padding-top: 2px; }
+.savings-detail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* Below the title the page splits in two on a wide screen: the balance and
+   returns (or, for an investment, setting a price and its dividends) in a
+   side column, the holdings (or buys and sells) taking the rest. On a phone
+   the columns melt away and the sections stack, in reading order. */
+.savings-detail-body, .savings-detail-side, .savings-detail-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+@media (max-width: 1000px) {
+  .savings-detail-body { display: contents; }
+  .savings-detail-side, .savings-detail-main { display: contents; }
+  .savings-detail .holding-price-section { order: 1; }
+  .savings-detail .holding-events-section { order: 2; }
+  .savings-detail .savings-detail-side > .holding-price-section ~ * { order: 3; }
+}
+@media (min-width: 1001px) {
+  .savings-detail-body { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); grid-template-areas: "side main"; gap: 16px; align-items: start; }
+  .savings-detail-side { grid-area: side; }
+  .savings-detail-main { grid-area: main; }
+  [data-holding-page] .savings-detail-body { grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); grid-template-areas: "main side"; }
+  /* The side column is narrow: the date box and button share a line under
+     the amount. */
+  .savings-detail-side .balance-update { grid-template-columns: 1fr auto; }
+  .savings-detail-side .balance-update .field-unit { grid-column: 1 / -1; }
+  .savings-detail-side .balance-update .date-box { width: 100%; }
+  .savings-detail-side .savings-returns-table { max-width: none; }
+}
+.savings-detail-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.savings-detail-head h2 { font-size: 20px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.savings-detail .savings-meta { margin-top: -6px; }
+.savings-detail .balance-panel { margin: 0; }
+.savings-section { min-width: 0; }
+.savings-section-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.savings-section .savings-returns { margin: 0; overflow-x: auto; }
+.savings-section-period { font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 4px; }
+.savings-payments .tx-table { width: 100%; }
+.savings-payments tfoot td { border-top: 1px solid var(--line); border-bottom: 0; font-weight: 600; }
+@media (max-width: 900px) {
+  .savings-payments tfoot .cell-date { display: none; }
+}
+.savings-section .savings-returns-table { width: 100%; max-width: 460px; font-size: 14px; }
+.savings-section .savings-returns-table th, .savings-section .savings-returns-table td { padding: 5px 0; vertical-align: baseline; }
+.savings-section .savings-returns-table tbody th { font-size: 14px; }
+.savings-section .savings-returns-table thead th { font-size: 12px; }
+.savings-section .savings-returns-table tr.total th, .savings-section .savings-returns-table tr.total td { padding-top: 7px; }
+.savings-section .savings-returns-table th + td, .savings-section .savings-returns-table td + td, .savings-section .savings-returns-table th + th { padding-left: 16px; }
+@media (max-width: 400px) {
+  .savings-section .savings-returns-table, .savings-section .savings-returns-table tbody th { font-size: 13px; }
+}
+.savings-returns-table caption { caption-side: top; text-align: left; font-size: 12px; color: var(--muted); padding-bottom: 4px; }
+.savings-detail .balance-panel { border: 0; background: none; padding: 0; margin: 0; }
+.holding-ids { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+
+/* The investments an account holds. */
+.savings-holdings { font-size: 13px; }
+.holdings-list { list-style: none; margin: 0; padding: 0; }
+.holdings-list > li + li { border-top: 1px solid var(--line); }
+.holding-row { display: block; padding: 8px 0; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.holding-row:active { background: var(--surface-2); }
+.holding-row-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.holding-row .holding-name { color: var(--primary); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+.holding-detail { font-size: 12px; min-width: 0; }
+.holding-value, .holding-gain { font-family: var(--mono); white-space: nowrap; flex: none; }
+.holding-value { font-size: 13.5px; }
+.holding-gain { font-size: 12.5px; }
+.holding-gain.pos { color: var(--primary); }
+.holding-gain.neg { color: var(--danger); }
+.holdings-total { padding: 8px 0; font-weight: 600; }
+.holdings-empty { margin: 0 0 6px; }
+
+/* Forms to record a holding, set a price or edit a buy or sell. Fields
+   wrap onto their own lines on a narrow screen. */
+.holding-actions { margin-top: 8px; }
+.holding-form-wrap summary { cursor: pointer; color: var(--primary); font-size: 14px; list-style: none; padding: 4px 0; }
+.holding-form-wrap summary::-webkit-details-marker { display: none; }
+.holding-form { display: grid; gap: 10px; margin-top: 8px; min-width: 0; }
+.holding-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; min-width: 0; }
+.holding-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-2, var(--muted)); min-width: 0; }
+.holding-field .muted { font-size: 11.5px; }
+.holding-form .field, .holding-form .field-unit { width: 100%; min-width: 0; box-sizing: border-box; }
+.holding-form input[type="date"] { -webkit-appearance: none; appearance: none; min-height: 40px; }
+.holding-form .field-hint { margin: 0; }
+.holding-form .btn { justify-self: start; }
+
+/* One investment: its figures and its buys, sells and recorded holdings. */
+.holding-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; margin: 0; }
+.holding-stats dt { font-size: 11.5px; color: var(--muted); }
+.holding-stats dd { margin: 2px 0 0; font-family: var(--mono); font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.holding-stats dd.pos { color: var(--primary); }
+.holding-stats dd.neg { color: var(--danger); }
+.holding-stats .holding-stat-note { font-family: inherit; font-size: 11.5px; font-weight: 400; }
+.holding-events { list-style: none; margin: 0; padding: 0; }
+.holding-events > li { display: flex; align-items: center; gap: 10px; padding: 8px 0; flex-wrap: wrap; }
+.holding-events > li + li { border-top: 1px solid var(--line); }
+.holding-event-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.holding-event-sub { font-size: 12px; }
+.holding-event-amount { font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+.holding-events .holding-form { flex: 1 1 100%; margin: 4px 0 2px; }
+.holding-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.holding-form-actions .spacer { flex: 1; }
+
+/* The account form's tax wrapper sits under Advanced, closed by default. */
+.account-advanced { margin-bottom: 12px; }
+.account-advanced summary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; list-style: none;
+  color: var(--primary); font-size: 14px; padding: 4px 0; }
+.account-advanced summary::-webkit-details-marker { display: none; }
+.account-advanced summary .icon { width: 16px; height: 16px; transition: transform .15s; }
+.account-advanced[open] summary .icon { transform: rotate(180deg); }
+.account-advanced[open] summary { margin-bottom: 8px; }
+
+/* The dashboard is split into parts by section titles and dividers, each
+   part its own widget grid. */
+.pinned-board { display: flex; flex-direction: column; gap: 12px; }
+.dash-layout { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; border-radius: var(--radius, 10px); }
+.dash-layout .widget-title { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.layout-section { margin-top: 10px; }
+.dash-layout hr { flex: 1; margin: 0; border: 0; border-top: 1px solid var(--line-2); }
+/* Outside editing, a title or divider has nothing to press. */
+.pinned-board:not(.editing) .dash-layout .widget-actions { display: none; }
+.pinned-board.editing .dash-layout { padding: 4px 6px 4px 10px; }
+.drag-ghost.dash-layout { background: var(--surface, #fff); }
+.pinned-hint { margin: -4px 0 10px; }
+/* Editing adds buttons beside Done: on a narrow screen they go under the heading. */
+.section-head:has(#pinnedEditBtn) { flex-wrap: wrap; row-gap: 8px; }
+.section-head:has(#pinnedEditBtn) .section-head-actions { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; gap: 6px; }

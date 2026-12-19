@@ -78,11 +78,22 @@ function widgetIsEmpty(type, data) {
     case "transactions": return !(data.transactions || []).length;
     case "pie": return !(data.values || []).some((v) => Number(v) > 0);
     case "progress": return !(data.items || []).length;
+    case "percent_bar": return !(data.items || []).length;
     default: return !toSeries(data).series.some((s) => (s.values || []).some((v) => Number(v)));
   }
 }
 function widgetEmptyHTML() {
   return `<div class="widget-empty">No data yet</div>`;
+}
+
+// tableNumericColumns says which of a table's columns hold figures (money,
+// percentages, counts), to right-align them and hide them in privacy mode.
+// The first column labels the rows; the last is always treated as figures.
+const FIGURE_CELL = /^[−+-]?\s*(?:[£$€]|[A-Z]{3}\s)?[−+-]?[\d.,]+\s*%?$|^—$|^<1%$/;
+function tableNumericColumns(cols, rows) {
+  const n = Math.max(cols.length, ...rows.map((r) => r.length));
+  return Array.from({ length: n }, (_, i) => i === n - 1 && i > 0 || (i > 0 && rows.some((r) => r[i] && r[i] !== "—")
+    && rows.every((r) => !r[i] || FIGURE_CELL.test(String(r[i]).trim()))));
 }
 
 function convertWidgetData(from, to, data) {
@@ -180,34 +191,46 @@ function barGeom(data, W, H) {
   });
   (data.targets || []).forEach((t) => { if (Number(t.value) > max) max = Number(t.value); });
   const scale = max || 1; // an empty chart would otherwise divide by zero
-  const padL = 46, padB = 30, padT = 14, padR = 10;
-  const innerW = W - padL - padR, innerH = H - padT - padB;
+  const padL = 46, padT = 14, padR = 10;
+  const innerW = W - padL - padR;
   const groupW = innerW / Math.max(labels.length, 1);
+  const ticks = barTickLabels(labels, groupW, H);
+  const padB = ticks.padB;
+  const innerH = H - padT - padB;
   const across = stacked ? 1 : Math.max(s.length, 1);
   const barW = Math.min(stacked || across === 1 ? 64 : 40, (groupW * 0.82) / across);
   const cx = (i) => padL + i * groupW + groupW / 2;
   const py = (v) => padT + innerH - (Math.max(Number(v) || 0, 0) / scale) * innerH;
-  return { series: s, labels, stacked, max, padL, padB, padT, padR, innerW, innerH, groupW, barW, across, cx, py };
+  return { series: s, labels, stacked, max, padL, padB, padT, padR, innerW, innerH, groupW, barW, across, cx, py, ticks };
 }
 
-// Every step-th label, with step chosen so the widest label fits its slot.
-// Names (not dates) are shortened to fit first, so every bar keeps one if it can.
-function barTickLabels(labels, groupW) {
-  let texts = labels.map(chartAxisLabel);
-  const fits = Math.floor((groupW - 10) / 6); // ~6px a glyph at 10.5px, plus a gap
+// The labels under the bars, and the room they take below the chart. Every
+// bar gets its name: flat when the names fit (shortened a little if need
+// be), else slanted, which needs only a line's width a bar. Only bars too
+// thin for even that (dozens of days, say) are labelled every few.
+const GLYPH = 6; // ~px a character at 10.5px
+function barTickLabels(labels, groupW, H) {
+  const texts = labels.map((l) => chartAxisLabel(l, Infinity)); // cut to fit below
   const dates = labels.every((l) => /^\d{4}-\d{2}/.test(String(l ?? "")));
-  if (!dates && fits >= 5) texts = texts.map((t) => (t.length > fits ? t.slice(0, fits - 1) + "…" : t));
+  const cut = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+  const all = (list, step = 1) => list.map((text, i) => ({ i, text })).filter(({ i }) => i % step === 0);
+  const fits = Math.floor((groupW - 10) / GLYPH);
   const widest = texts.reduce((m, t) => Math.max(m, t.length), 0);
-  const step = Math.max(1, Math.ceil((widest * 6 + 10) / Math.max(groupW, 1)));
-  const out = [];
-  for (let i = 0; i < texts.length; i += step) out.push({ i, text: texts[i] });
-  return out;
+  if (widest <= fits) return { slant: false, items: all(texts), padB: 30 };
+  if (!dates && fits >= 10) return { slant: false, items: all(texts.map((t) => cut(t, fits))), padB: 30 };
+  // Slanted at 45°, a label of n characters drops ~n·GLYPH·0.71 below the
+  // axis; names are cut so the labels take at most a third of the height.
+  const most = Math.max(6, Math.min(16, Math.floor((H / 3 - 16) / (GLYPH * 0.71))));
+  const slanted = dates ? texts : texts.map((t) => cut(t, most));
+  const longest = slanted.reduce((m, t) => Math.max(m, t.length), 0);
+  const step = Math.max(1, Math.ceil(13 / Math.max(groupW, 1)));
+  return { slant: true, items: all(slanted, step), padB: Math.round(longest * GLYPH * 0.71 + 18) };
 }
 
 function barChartSVG(data, width = 640, height = 260) {
   const W = width, H = height;
   const g = barGeom(data, W, H);
-  const { series: s, labels, max, padL, padR, innerW, groupW, barW, cx, py } = g;
+  const { series: s, labels, max, padL, padR, innerW, barW, cx, py } = g;
 
   let parts = [];
   axisTicks(max).forEach((t) => {
@@ -241,8 +264,16 @@ function barChartSVG(data, width = 640, height = 260) {
   });
 
   parts.push(targetLinesSVG(data.targets, padL, W - padR, py, data.format));
-  barTickLabels(labels, groupW).forEach(({ i, text }) => {
+  g.ticks.items.forEach(({ i, text }) => {
     const x = cx(i);
+    if (g.ticks.slant) {
+      const y = base + 12;
+      // The first labels slant towards the left edge: cut them to fit.
+      const room = Math.max(3, Math.floor((x + 3) / (GLYPH * 0.71)));
+      const t = text.length > room ? text.slice(0, room - 1) + "…" : text;
+      parts.push(`<text x="${x + 3}" y="${y}" text-anchor="end" transform="rotate(-45 ${x + 3} ${y})" class="chart-tooltip">${esc(t)}</text>`);
+      return;
+    }
     const anchor = labels.length === 1 ? "middle" : x - padL < 30 ? "start" : padL + innerW - x < 30 ? "end" : "middle";
     parts.push(`<text x="${x}" y="${H - 8}" text-anchor="${anchor}" class="chart-tooltip">${esc(text)}</text>`);
   });
@@ -346,6 +377,32 @@ function progressHTML(data) {
       + `<div class="pw-fill" style="width:${Math.min(pct, 1) * 100}%;background:${color}"></div></div>`
       + `<div class="progress-pct">${Math.round(pct * 100)}%</div></div>`;
   }).join("")}${data.caption ? `<div class="num-caption">${esc(data.caption)}</div>` : ""}</div>`;
+}
+
+// A percentage bar: one bar split into parts of a whole (the total, when
+// the query gives one, else the parts' sum), what's left of the total
+// shown empty, and a key with each part's value and share.
+function percentBarHTML(data) {
+  const items = data.items || [];
+  const pct = (x) => {
+    const p = (Number(x) || 0) * 100;
+    return (p > 0 && p < 1 ? "<1" : Math.round(p)) + "%";
+  };
+  const head = data.total_text && (data.left_text || data.over_text)
+    ? `<span class="pbar-used">${esc(data.used_text)}</span> <span class="muted">of ${esc(data.total_text)}</span>`
+      + `<span class="pbar-pct${data.over_text ? " neg" : ""}">${pct(data.used_share)}</span>`
+    : `<span class="pbar-used">${esc(data.used_text)}</span>`;
+  const segs = items.filter((it) => Number(it.share) > 0).map((it) =>
+    `<div class="pbar-seg" style="flex-grow:${Number(it.share)};background:${esc(it.color || WIDGET_COLORS[0])}" title="${esc(it.label)}: ${esc(it.value_text)}"></div>`).join("");
+  const left = Number(data.left_share) > 0 ? `<div class="pbar-seg pbar-left" style="flex-grow:${Number(data.left_share)}"></div>` : "";
+  const key = items.map((it) =>
+    `<li><span class="pbar-swatch" style="background:${esc(it.color || WIDGET_COLORS[0])}"></span><span class="pbar-label">${esc(it.label)}</span>`
+    + `<span class="pbar-val">${esc(it.value_text)}</span><span class="pbar-share">${pct(it.share)}</span></li>`).join("")
+    + (data.left_text ? `<li class="muted"><span class="pbar-swatch pbar-left"></span><span class="pbar-label">Left</span><span class="pbar-val">${esc(data.left_text)}</span><span class="pbar-share">${pct(data.left_share)}</span></li>` : "")
+    + (data.over_text ? `<li class="neg"><span class="pbar-swatch"></span><span class="pbar-label">Over</span><span class="pbar-val">${esc(data.over_text)}</span><span class="pbar-share"></span></li>` : "");
+  return `<div class="pbar-widget"><div class="pbar-head">${head}</div>`
+    + `<div class="pbar-track" role="img" aria-label="${esc(items.map((it) => `${it.label} ${it.value_text}`).join(", "))}">${segs}${left}</div>`
+    + (data.hide_key ? "" : `<ul class="pbar-legend">${key}</ul>`) + `${data.caption ? `<div class="num-caption">${esc(data.caption)}</div>` : ""}</div>`;
 }
 
 function lineChartSVG(data, width = 640, height = 260, view = null) {
@@ -567,7 +624,8 @@ function pieChartSVG(data) {
   const colors = data.colors || WIDGET_COLORS;
   const sum = values.reduce((a, b) => a + b, 0);
   const total = sum || 1; // only to divide by: an empty chart would otherwise divide by zero
-  const W = 260, H = 260, cx = 130, cy = 130, r = 92, inner = 56;
+  // Just room for the ring, so the space it takes is all chart.
+  const W = 196, H = 196, cx = 98, cy = 98, r = 92, inner = 56;
   let angle = -Math.PI / 2;
   const parts = [];
   values.forEach((v, i) => {
@@ -621,7 +679,7 @@ function shortLabel(l) {
   return s.length > 8 ? s.slice(0, 7) + "…" : s;
 }
 
-function chartAxisLabel(l) {
+function chartAxisLabel(l, most = 12) {
   const s = String(l ?? "");
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
     const d = new Date(s.slice(0, 10) + "T00:00:00");
@@ -631,7 +689,7 @@ function chartAxisLabel(l) {
     const d = new Date(s + "-01T00:00:00");
     if (!isNaN(d)) return d.toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
   }
-  return s.length > 12 ? s.slice(0, 11) + "…" : s;
+  return s.length > most ? s.slice(0, most - 1) + "…" : s;
 }
 function chartTooltipLabel(l) {
   const s = String(l ?? "");
@@ -683,6 +741,10 @@ function redrawChartHost(host) {
     host.innerHTML = progressHTML(data);
     return;
   }
+  if (type === "percent_bar") {
+    host.innerHTML = percentBarHTML(data);
+    return;
+  }
   if (type === "pie") {
     const rendered = pieChartSVG(data);
     host.innerHTML = rendered.svg;
@@ -726,10 +788,12 @@ function chartLegendHTML(type, data) {
     + `${esc(s.name || "Series " + (i + 1))}</span>`).join("")}</div>`;
 }
 
-// ---- Line charts zoom along the x axis: Ctrl + scroll or a trackpad pinch
-// on desktop, two fingers on a phone; drag (or scroll sideways) to move along,
-// double-click or "Reset zoom" to go back. The zoom lives only in memory, so
-// a reload or a redraw with different data starts from the full range.
+// ---- Line charts zoom along the x axis: scroll or a trackpad pinch on
+// desktop, two fingers on a phone; Ctrl (or Cmd) + scroll, scrolling
+// sideways or dragging moves along; double-click or "Reset zoom" goes back.
+// Scrolling down over a chart that isn't zoomed scrolls the page, as one
+// finger does on a phone. The zoom lives only in memory, so a reload or a
+// redraw with different data starts from the full range.
 const chartZooms = new WeakMap();
 let chartGesture = null;
 
@@ -782,25 +846,38 @@ function ensureChartZoom() {
   ensureChartZoom.done = true;
   // iOS Safari ignores user-scalable=no; its gesture events still let a pinch be refused.
   ["gesturestart", "gesturechange"].forEach((t) => document.addEventListener(t, (e) => e.preventDefault()));
+  // A trackpad pinch arrives as a wheel event with ctrlKey set, like Ctrl +
+  // scroll; only a Control key that's really down means scrubbing.
+  let ctrlDown = false;
+  document.addEventListener("keydown", (e) => { if (e.key === "Control") ctrlDown = true; });
+  document.addEventListener("keyup", (e) => { if (e.key === "Control") ctrlDown = false; });
+  window.addEventListener("blur", () => { ctrlDown = false; });
   document.addEventListener("wheel", (e) => {
     const host = zoomableChart(e.target);
     if (!host) return;
     const p = chartPlot(host);
     if (!p || p.n < 3) return;
     const span = p.hi - p.lo;
-    if (e.ctrlKey || e.metaKey) {
-      // Ctrl + wheel, and a trackpad pinch, which browsers send as one.
+    const zoomed = chartZooms.has(host);
+    // Lines and pages scroll in other units; count them as pixels.
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? p.width : 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    const scrub = (ctrlDown && e.ctrlKey) || e.metaKey;
+    if (scrub || Math.abs(dx) > Math.abs(dy)) {
+      // Move along: Ctrl + scroll either way, or a sideways scroll.
+      if (!zoomed) return;
       e.preventDefault();
-      const f = Math.min(Math.max((e.clientX - p.left) / p.width, 0), 1);
-      const at = p.lo + f * span;
-      // A mouse notch is ~100, a trackpad pinch step a few: cap so a notch zooms ~25%.
-      const next = span * Math.exp(Math.min(Math.max(e.deltaY, -40), 40) * 0.007);
-      setChartZoom(host, at - f * next, at - f * next + next);
-    } else if (chartZooms.has(host) && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      e.preventDefault();
-      const shift = (e.deltaX / p.width) * span;
+      const shift = ((Math.abs(dx) > Math.abs(dy) ? dx : dy) / p.width) * span;
       setChartZoom(host, p.lo + shift, p.hi + shift);
+      return;
     }
+    if (!dy || (!zoomed && dy > 0)) return; // nothing to zoom out of: let the page scroll
+    e.preventDefault();
+    const f = Math.min(Math.max((e.clientX - p.left) / p.width, 0), 1);
+    const at = p.lo + f * span;
+    // A mouse notch is ~100, a trackpad step a few: cap so a notch zooms ~25%.
+    const next = span * Math.exp(Math.min(Math.max(dy, -40), 40) * 0.007);
+    setChartZoom(host, at - f * next, at - f * next + next);
   }, { passive: false });
 
   const pointers = new Map();
@@ -905,11 +982,12 @@ function widgetBody(widget) {
     const cols = data.columns || [];
     const rows = data.rows || [];
     const links = data.links || [];
+    const num = tableNumericColumns(cols, rows);
     const cell = (v, ri, i) => (i === 0 && links[ri]
       ? `<a class="table-link" href="${esc(links[ri])}" title="See these transactions">${esc(v)}</a>` : esc(v));
     return `<div class="table-widget"><table>
-      <thead><tr>${cols.map((c, i) => `<th${i === cols.length - 1 ? ' class="num"' : ""}>${esc(c)}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map((r, ri) => `<tr>${r.map((v, i) => `<td${i === r.length - 1 ? ' class="num"' : ""}>${cell(v, ri, i)}</td>`).join("")}</tr>`).join("")}</tbody>
+      <thead><tr>${cols.map((c, i) => `<th${num[i] ? ' class="num"' : ""}>${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((r, ri) => `<tr>${r.map((v, i) => `<td${num[i] ? ' class="num"' : ""}>${cell(v, ri, i)}</td>`).join("")}</tr>`).join("")}</tbody>
     </table></div>`;
   }
   if (t === "transactions") {
@@ -929,6 +1007,7 @@ function widgetBody(widget) {
     return `<div class="pie-wrap"><div class="pie-chart">${rendered.svg}</div>${rendered.legend}</div>`;
   }
   if (t === "progress") return progressHTML(data);
+  if (t === "percent_bar") return percentBarHTML(data);
   if (t === "line") return `<div class="chart-host" data-chart-type="line" data-chart-data="${esc(JSON.stringify(data))}">${lineChartSVG(data)}</div>`;
   return `<div class="chart-host" data-chart-type="bar" data-chart-data="${esc(JSON.stringify(data))}">${barChartSVG(data)}</div>`;
 }
@@ -995,6 +1074,22 @@ function ensureWidgetStyles() {
     .pw-track { height: 8px; border-radius: 4px; background: var(--chart-grid); overflow: hidden; }
     .pw-fill { height: 100%; border-radius: 4px; transition: width 0.3s; }
     .progress-pct { font-size: 11.5px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .pbar-widget { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 4px; overflow-y: auto; max-height: 100%; }
+    .pbar-head { display: flex; align-items: baseline; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .pbar-used { font-size: 20px; font-weight: 600; color: var(--text); font-family: var(--mono); letter-spacing: -0.01em; }
+    .pbar-pct { margin-left: auto; font-weight: 600; color: var(--text-2); }
+    .pbar-pct.neg { color: var(--danger); }
+    .pbar-track { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; background: var(--chart-grid); }
+    .pbar-seg { min-width: 3px; flex-basis: 0; }
+    .pbar-left { background: var(--chart-grid); }
+    .pbar-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
+    .pbar-legend li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .pbar-swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+    .pbar-swatch.pbar-left { border: 1px solid var(--line-2); }
+    .pbar-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+    .pbar-val { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--text); }
+    .pbar-share { width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+    .pbar-legend li.neg .pbar-label, .pbar-legend li.neg .pbar-val { color: var(--danger); }
   `;
   document.head.appendChild(style);
 }

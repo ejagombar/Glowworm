@@ -24,6 +24,7 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core/categoriser"
 	"github.com/ejagombar/Glowworm/internal/core/changes"
 	"github.com/ejagombar/Glowworm/internal/core/grouping"
+	"github.com/ejagombar/Glowworm/internal/core/holdings"
 	"github.com/ejagombar/Glowworm/internal/core/imports"
 	"github.com/ejagombar/Glowworm/internal/core/notify"
 	"github.com/ejagombar/Glowworm/internal/core/query"
@@ -56,6 +57,7 @@ type App struct {
 	Transactions *transactions.Service
 	Settings     *settings.Service
 	Setup        *setup.Service
+	Holdings     *holdings.Service
 	Audit        *audit.Engine
 	Cat          *categoriser.Service
 	Imports      *imports.Service
@@ -126,9 +128,12 @@ func New(cfg config.Config, db *store.DB, secret *crypto.Secret, log *slog.Logge
 	app.Categories = &categories.Service{DB: db, Repos: rp.Categories, Txs: rp.Transactions, Audit: writer}
 	app.Transactions = &transactions.Service{DB: db, Repos: rp.Transactions, Categories: rp.Categories, Audit: writer, Clock: clk}
 	app.Settings = &settings.Service{DB: db, Repos: rp.Settings, Audit: writer}
+	app.Holdings = &holdings.Service{DB: db, Audit: writer, Clock: clk}
+	app.Holdings.AfterChange = app.refreshDerived
 	app.Setup = &setup.Service{DB: db, Users: rp.Users, Settings: rp.Settings, Audit: writer}
 
-	provider, queryProvider := resolveProviders(db, secret, log)
+	clients := resolveProviders(db, secret, log)
+	provider, queryProvider := clients.cat, clients.queries
 	app.Cat = &categoriser.Service{
 		DB: db, Categories: rp.Categories, Settings: rp.Settings,
 		Audit: writer, Provider: provider,
@@ -142,7 +147,7 @@ func New(cfg config.Config, db *store.DB, secret *crypto.Secret, log *slog.Logge
 	}
 	app.Imports = &imports.Service{
 		DB: db, Accounts: rp.Accounts, Txs: rp.Transactions, Audit: writer,
-		Cat: app.Cat, Provider: provider, DisplayCC: displayCC, Log: log,
+		Cat: app.Cat, Provider: provider, DocProvider: clients.docs, DocReadsPDF: clients.docsReadPDF, DisplayCC: displayCC, Log: log,
 	}
 	if cfg.ExchangeRates != "off" {
 		app.Imports.FX = &fx.Frankfurter{DB: db}
@@ -265,6 +270,8 @@ func (a *App) Router() http.Handler {
 	mux.HandleFunc("GET /transactions/rows", a.page(a.handleTransactionsRows))
 	mux.HandleFunc("GET /queries", a.page(a.handleQueries))
 	mux.HandleFunc("GET /savings", a.page(a.handleSavings))
+	mux.HandleFunc("GET /savings/{id}", a.page(a.handleSavingsAccount))
+	mux.HandleFunc("GET /savings/{id}/holdings/{iid}", a.page(a.handleSavingsHolding))
 	mux.HandleFunc("GET /import", a.page(a.handleImport))
 	mux.HandleFunc("GET /history", a.page(a.handleHistory))
 	mux.HandleFunc("GET /history/pane", a.page(a.handleHistoryPane))

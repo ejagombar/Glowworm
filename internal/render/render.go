@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"github.com/ejagombar/Glowworm/internal/core"
 	"html/template"
 	"math"
 	"net/http"
@@ -41,6 +42,9 @@ func New() (*Renderer, error) {
 				return "badge-income"
 			}
 		},
+		// What a return (a dividend, interest or fee) shows in place of a
+		// category.
+		"kindLabel":   core.KindLabel,
 		"money":       func(minor int64, cc string) string { return money.Format(minor, cc) },
 		"moneySigned": func(minor int64, cc string) string { return money.FormatSigned(minor, cc) },
 		"deref": func(p *int64) int64 {
@@ -185,6 +189,21 @@ func (r *Renderer) RenderFragment(w http.ResponseWriter, name string, data any) 
 		}
 	}
 	return fmt.Errorf("render: unknown fragment %q", name)
+}
+
+// FragmentHTML renders a fragment to HTML, for an API reply that carries
+// a fresh copy of part of a page.
+func (r *Renderer) FragmentHTML(name string, data any) (template.HTML, error) {
+	for _, t := range r.tmpl {
+		if tt := t.Lookup(name); tt != nil {
+			var buf bytes.Buffer
+			if err := tt.Execute(&buf, data); err != nil {
+				return "", err
+			}
+			return template.HTML(buf.String()), nil // #nosec G203 -- rendered by html/template
+		}
+	}
+	return "", fmt.Errorf("render: unknown fragment %q", name)
 }
 
 func fmtDate(iso, layout string) string {

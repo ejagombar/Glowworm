@@ -20,7 +20,7 @@ function initTheme() {
 
 let toastTimer;
 // A message that reports a failure gets the alert icon, not a tick.
-const FAILURE_RE = /^(could ?n[o']t|can['’]?t|cannot|failed|not |no longer|nothing |too many|invalid|something went wrong)|\b(required|is incorrect|must be|doesn't exist|out of date|isn't answering|was changed somewhere else)\b/i;
+const FAILURE_RE = /^(could ?n[o']t|can['’]?t|cannot|failed|not |no longer|nothing |too many|invalid|something went wrong)|\b(required|is incorrect|must be|doesn't exist|out of date|isn't answering|was changed somewhere else|failed)\b/i;
 function toast(msg, kind) {
   const el = document.getElementById("toast");
   if (!el) return;
@@ -746,8 +746,22 @@ function markTabSwitch() {
 }
 // The tab link to follow: Queries goes straight to the conversation last
 // open, which it would otherwise load only to redirect to.
+// The Savings tab goes back to the account or investment last open in it,
+// unless it's tapped from there, which goes to the list.
+const SAVINGS_PAGE_KEY = "glowworm-savings-page";
+try {
+  if (/^\/savings\/./.test(location.pathname)) sessionStorage.setItem(SAVINGS_PAGE_KEY, location.pathname);
+  else if (location.pathname === "/savings") sessionStorage.removeItem(SAVINGS_PAGE_KEY);
+} catch (e) {}
+
 function tabHref(href) {
   const u = new URL(href, location.href);
+  if (u.pathname === "/savings" && !location.pathname.startsWith("/savings")) {
+    try {
+      const page = sessionStorage.getItem(SAVINGS_PAGE_KEY);
+      if (page) u.pathname = page;
+    } catch (e) {}
+  }
   if (u.pathname === "/queries" && !u.searchParams.has("c")) {
     try {
       const conv = sessionStorage.getItem("glowworm-queries-conv");
@@ -794,16 +808,31 @@ document.addEventListener("DOMContentLoaded", () => {
 // The keyboard: while it's up iOS lets the page scroll further, and in a
 // home screen app it can leave the page scrolled into space that's no
 // longer there once it goes. When it goes, put the page back within its
-// content.
+// content. The app's frame is fixed to the screen and scrolls inside, so
+// there the window itself belongs at the top: iOS can still leave it a
+// little way down (after the keyboard, or on coming back to the app),
+// which slides the masthead off the top. Put it back whenever the app is
+// shown again too.
 (() => {
   const field = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  const vv = window.visualViewport;
   const settle = () => {
     if (field(document.activeElement)) return;
+    if (document.querySelector(".app.shell")) {
+      if (window.scrollY !== 0 || window.scrollX !== 0 || (vv && vv.scale <= 1.01 && vv.offsetTop > 0)) window.scrollTo(0, 0);
+      return;
+    }
     const max = Math.max(0, document.documentElement.scrollHeight - document.documentElement.clientHeight);
     window.scrollTo(window.scrollX, Math.min(window.scrollY, max));
   };
   document.addEventListener("focusout", () => setTimeout(settle, 120));
-  const vv = window.visualViewport;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    settle();
+    setTimeout(settle, 300); // iOS can shift it again as it finishes showing the app
+  });
+  window.addEventListener("pageshow", () => { settle(); setTimeout(settle, 300); });
+  window.addEventListener("focus", () => setTimeout(settle, 60));
   if (vv) {
     let up = false;
     vv.addEventListener("resize", () => {
@@ -811,7 +840,57 @@ document.addEventListener("DOMContentLoaded", () => {
       if (up && !now) setTimeout(settle, 60);
       up = now;
     });
+    // Any other drift of the window, outside typing.
+    let t = 0;
+    vv.addEventListener("scroll", () => { clearTimeout(t); t = setTimeout(settle, 150); });
   }
+})();
+
+// The home screen app on iOS starts below the status bar, but coming back
+// to it iOS sometimes runs the page up behind the bar (its height becomes
+// the whole screen's), and the bar covers the masthead's top row. When
+// that happens and iOS doesn't report the bar as a safe area, set
+// --status-gap to the bar's height, as measured while things were right,
+// so the app's frame keeps clear of it (styles.css, .app.shell).
+(() => {
+  const ios = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+  if (!ios || !standalone) return;
+  const KEY = "glowworm-status-bar";
+  const root = document.documentElement;
+  const portrait = window.matchMedia("(orientation: portrait)");
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top)";
+  const check = () => {
+    if (!document.body) return;
+    if (!probe.isConnected) document.body.appendChild(probe);
+    const inset = parseFloat(getComputedStyle(probe).paddingTop) || 0;
+    // iOS keeps screen.height the portrait height whichever way it's held.
+    const screenH = Math.max(screen.width, screen.height);
+    const h = window.innerHeight;
+    let gap = 0;
+    if (portrait.matches && inset === 0) {
+      if (h < screenH - 10) {
+        // As it should be: the gap is the status bar's height.
+        const bar = screenH - h;
+        if (bar > 10 && bar < 80) { try { localStorage.setItem(KEY, String(bar)); } catch (e) {} }
+      } else {
+        // Run up behind the bar.
+        let bar = 0;
+        try { bar = Number(localStorage.getItem(KEY)) || 0; } catch (e) {}
+        gap = bar || 54;
+      }
+    }
+    if (gap) root.style.setProperty("--status-gap", gap + "px");
+    else root.style.removeProperty("--status-gap");
+  };
+  const soon = () => { check(); setTimeout(check, 300); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", soon);
+  else soon();
+  window.addEventListener("resize", check);
+  window.addEventListener("pageshow", soon);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) soon(); });
+  portrait.addEventListener("change", soon);
 })();
 
 // ---- Passkeys. The server sends WebAuthn options as JSON with
@@ -906,6 +985,7 @@ function closeModal(id) {
   const m = document.getElementById(id);
   if (!m) return;
   const wasOpen = !m.hidden;
+  if (wasOpen && id === "accountModal") keepAccountDraft();
   m.hidden = true;
   // A balance recorded from the account pop-up shows on the page behind.
   if (wasOpen && m.dataset.changed) { delete m.dataset.changed; location.reload(); }
@@ -935,10 +1015,11 @@ let confirmCallback = null;
 const WIDGET_CONVERSIONS = {
   bar: ["bar", "line", "table"],
   line: ["bar", "line", "table"],
-  pie: ["pie", "table"],
-  table: ["bar", "line", "pie", "table"],
+  pie: ["pie", "percent_bar", "table"],
+  table: ["bar", "line", "pie", "percent_bar", "table"],
   number: ["number"],
-  progress: ["progress", "table"],
+  progress: ["progress", "number", "table"],
+  percent_bar: ["percent_bar", "pie", "number", "table"],
   text: ["text"],
   transactions: ["transactions", "table"],
 };
@@ -952,7 +1033,12 @@ function openDrawer(id) {
   document.getElementById("wTitle").value = card.dataset.widgetTitle || "";
   const sel = document.getElementById("wType");
   const typ = card.dataset.widgetType || "bar";
-  const allowed = WIDGET_CONVERSIONS[typ] || [typ];
+  state.editingPlan = card.dataset.widgetPlan ? JSON.parse(card.dataset.widgetPlan) : null;
+  const editingData = (() => { try { return JSON.parse(card.dataset.widgetData || "{}"); } catch (e) { return {}; } })();
+  // A number or table made from a percentage bar or progress widget's query
+  // can still switch to anything that one could.
+  state.editingFamily = PART_SHAPES.includes(typ) ? typ : (state.editingPlan && PART_SHAPES.includes(state.editingPlan.of) ? state.editingPlan.of : "");
+  const allowed = WIDGET_CONVERSIONS[state.editingFamily || typ] || [typ];
   Array.from(sel.options).forEach((o) => {
     o.hidden = !allowed.includes(o.value);
     o.disabled = !allowed.includes(o.value);
@@ -964,7 +1050,9 @@ function openDrawer(id) {
     sel.appendChild(opt);
   }
   sel.value = typ;
-  state.editingPlan = card.dataset.widgetPlan ? JSON.parse(card.dataset.widgetPlan) : null;
+  // A section title only has its title to set.
+  document.getElementById("wTypeRow").hidden = isLayoutCard(card);
+  document.getElementById("wShowKey").checked = !(state.editingPlan ? state.editingPlan.hide_key : editingData.hide_key);
   fillProjectionFields(state.editingPlan && state.editingPlan.project);
   state.editingFormat = (() => { try { return JSON.parse(card.dataset.widgetData || "{}").format || "money"; } catch (e) { return "money"; } })();
   fillTargetFields(state.editingPlan && state.editingPlan.targets);
@@ -979,6 +1067,9 @@ function openDrawer(id) {
 // ---- Projection settings in the widget drawer. They edit the "project"
 // part of a widget's saved query (see SpecProjection in the server).
 const PROJECTABLE = ["line", "bar", "number"];
+// Widgets whose query gives parts of a whole: a number or table made from
+// one is worked out from those parts (the saved query's "of").
+const PART_SHAPES = ["percent_bar", "progress"];
 
 function fillProjectionFields(p) {
   const $ = (id) => document.getElementById(id);
@@ -1007,7 +1098,10 @@ function syncProjectionFields() {
   const box = document.getElementById("wProjection");
   if (!box) return;
   const typ = document.getElementById("wType").value;
-  box.hidden = !(state.editingPlan && PROJECTABLE.includes(typ));
+  const keyRow = document.getElementById("wKeyRow");
+  if (keyRow) keyRow.hidden = typ !== "percent_bar";
+  // Parts of a whole aren't a time series to carry on.
+  box.hidden = !(state.editingPlan && PROJECTABLE.includes(typ) && !state.editingFamily);
   const method = document.getElementById("wProjMethod").value;
   box.querySelectorAll("[data-proj-show]").forEach((row) => {
     row.hidden = !method || !row.dataset.projShow.split(" ").includes(method);
@@ -1127,9 +1221,73 @@ function setEditMode(on) {
       : '<svg class="icon"><use href="#i-settings"/></svg> Edit';
   }
   if (hint) {
-    hint.textContent = on ? "Drag onto another widget to swap · drag the edges to resize" : "";
+    hint.textContent = on ? "Drag onto a widget to swap, or onto a title or divider to move · drag the edges to resize" : "";
     hint.hidden = !on;
   }
+  ["pinnedAddSection", "pinnedAddDivider"].forEach((x) => {
+    const b = document.getElementById(x);
+    if (b) b.hidden = !on;
+  });
+}
+
+// Section titles and dividers split the dashboard into parts, each its own
+// grid (see groupPinned in the server), so widgets pack only within a part.
+const isLayoutCard = (card) => card.classList.contains("dash-layout");
+
+function layoutCardHTML(id, type, title) {
+  return `<article class="dash-layout layout-${type}" data-widget-id="${esc(id)}" data-widget-type="${type}" data-widget-title="${esc(title)}"`
+    + ` data-widget-col="12" data-widget-rows="1" data-pinned-id="${esc(id)}" data-widget-data="{}">`
+    + (type === "section" ? `<h2 class="widget-title">${esc(title)}</h2>` : "<hr />")
+    + `<div class="widget-actions">`
+    + (type === "section" ? `<button class="widget-btn" data-action="edit-widget" title="Rename"><svg class="icon"><use href="#i-settings"/></svg></button>` : "")
+    + `<button class="widget-btn" data-action="toggle-pin" title="Remove"><svg class="icon"><use href="#i-close"/></svg></button></div></article>`;
+}
+
+// regroupPinned puts the cards back into parts after one is added, moved or
+// removed: the widgets between two titles or dividers share a grid.
+function regroupPinned() {
+  const board = document.getElementById("pinnedGrid");
+  if (!board) return;
+  const cards = Array.from(board.querySelectorAll("[data-widget-id]"));
+  const parts = [];
+  let grid = null;
+  cards.forEach((card) => {
+    if (isLayoutCard(card)) {
+      parts.push(card);
+      grid = null;
+      return;
+    }
+    if (!grid) {
+      grid = document.createElement("div");
+      grid.className = "widgets-grid";
+      parts.push(grid);
+    }
+    grid.appendChild(card);
+  });
+  board.replaceChildren(...parts);
+}
+
+function addLayoutItem(type) {
+  const title = type === "section" ? "New section" : "Divider";
+  fetch("/api/v1/widgets/pinned", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+    body: JSON.stringify({ title, type, data: {} }),
+  }).then((r) => jsonOk(r)).then((out) => {
+    const board = document.getElementById("pinnedGrid");
+    const tpl = document.createElement("template");
+    tpl.innerHTML = layoutCardHTML(out.id, type, title);
+    const card = tpl.content.firstElementChild;
+    // It goes at the top, under the buttons that added it, to drag into place.
+    board.prepend(card);
+    regroupPinned();
+    persistWidgets(pinnedOrder());
+    if (type === "section") {
+      openDrawer(out.id);
+      const t = document.getElementById("wTitle");
+      if (t) { t.focus(); t.select(); }
+    }
+  }).catch((e) => toast(e.message || "Could not add it"));
 }
 
 function persistWidgets(order) {
@@ -1143,11 +1301,11 @@ function persistWidgets(order) {
 function pinnedOrder() {
   const grid = document.getElementById("pinnedGrid");
   if (!grid) return [];
-  return Array.from(grid.querySelectorAll("[data-widget-id]")).map((card) => ({
+  return Array.from(grid.querySelectorAll("[data-widget-id]")).map((card, i) => ({
     id: card.dataset.widgetId,
     col: Number(card.dataset.widgetCol || 8),
     rows: Number(card.dataset.widgetRows || 4),
-    position: Array.from(grid.children).indexOf(card),
+    position: i,
   }));
 }
 
@@ -1286,6 +1444,24 @@ function queriesConvID() {
   const main = document.querySelector(".queries-main");
   return main ? main.dataset.conversationId || "" : "";
 }
+
+// The Transactions page's account cards scroll sideways on a phone; each card
+// is a link, so choosing one loads the page afresh. Keep where the row was
+// scrolled to, for this tab, so it doesn't jump back to the start.
+document.addEventListener("DOMContentLoaded", () => {
+  const grid = document.getElementById("accountsGrid");
+  if (!grid) return;
+  const KEY = "glowworm-accounts-x";
+  let saved = null;
+  try { saved = sessionStorage.getItem(KEY); } catch (e) {}
+  if (saved !== null) grid.scrollLeft = Number(saved) || 0;
+  else grid.querySelector(".account-card.selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const save = () => { try { sessionStorage.setItem(KEY, String(Math.round(grid.scrollLeft))); } catch (e) {} };
+  let timer = 0;
+  grid.addEventListener("scroll", () => { clearTimeout(timer); timer = setTimeout(save, 100); }, { passive: true });
+  grid.addEventListener("click", save);
+  addEventListener("pagehide", save);
+});
 
 function initQueriesScroll() {
   const box = queriesScrollBox();
@@ -1561,7 +1737,10 @@ function unpinWidget(card, btn) {
     btn.classList.remove("pinned-on");
     btn.title = "Pin to dashboard";
     const grid = document.getElementById("pinnedGrid");
-    if (grid && grid.contains(card)) card.remove();
+    if (grid && grid.contains(card)) {
+      card.remove();
+      regroupPinned();
+    }
     toast("Removed from dashboard");
   }).catch(() => toast("Could not unpin widget"));
 }
@@ -1703,14 +1882,16 @@ function widgetBodyHTML(widget) {
   }
   if (window.widgetIsEmpty && widgetIsEmpty(widget.type, data)) return widgetEmptyHTML();
   if (widget.type === "progress" && window.progressHTML) return progressHTML(data);
+  if (widget.type === "percent_bar" && window.percentBarHTML) return percentBarHTML(data);
   if (widget.type === "number") {
     return `<div class="num-widget"><div class="num-value">${esc(data.value)}</div>
       ${data.caption ? `<div class="num-caption">${esc(data.caption)}</div>` : ""}</div>`;
   }
   if (widget.type === "text") return `<div class="text-widget"><p>${esc(data.body)}</p></div>`;
   if (widget.type === "table") {
-    return `<div class="table-widget"><table><thead><tr>${(data.columns || []).map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>
-      <tbody>${(data.rows || []).map((r) => `<tr>${r.map((c, i) => `<td class="${i === r.length - 1 ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    const num = tableNumericColumns(data.columns || [], data.rows || []);
+    return `<div class="table-widget"><table><thead><tr>${(data.columns || []).map((c, i) => `<th class="${num[i] ? "num" : ""}">${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>${(data.rows || []).map((r) => `<tr>${r.map((c, i) => `<td class="${num[i] ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   }
   if (widget.type === "transactions") {
     const rows = (data.transactions || []).map((tx) => {
@@ -1869,8 +2050,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // A widget with a saved query is run again with its new settings, so
       // the card shows exactly what the dashboard will.
+      const showKey = document.getElementById("wShowKey").checked;
       if (plan) {
         plan = withProjection(plan, newType);
+        const family = state.editingFamily;
+        if (family && family !== newType) plan.of = family;
+        else delete plan.of;
+        if (newType === "percent_bar" && !showKey) plan.hide_key = true;
+        else if (newType === "percent_bar") delete plan.hide_key;
         const targets = TARGETABLE.includes(newType) ? collectTargets() : [];
         if (targets.length) plan.targets = targets;
         else delete plan.targets;
@@ -1890,6 +2077,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (data && window.convertWidgetData) {
         data = convertWidgetData(card.dataset.widgetType, newType, data);
       }
+      if (data && newType === "percent_bar") {
+        if (showKey) delete data.hide_key;
+        else data.hide_key = true;
+      }
       save();
     });
   }
@@ -1905,7 +2096,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (pin) {
       const card = pin.closest("[data-widget-id]");
       if (!card) return;
-      if (card.dataset.pinnedId) {
+      if (card.dataset.pinnedId && isLayoutCard(card)) {
+        const what = card.dataset.widgetType === "section" ? "section title" : "divider";
+        showConfirm(`Remove ${what}?`, `The widgets under it stay where they are.`, "Remove", () => unpinWidget(card, pin));
+      } else if (card.dataset.pinnedId) {
         showConfirm(
           "Unpin widget?",
           "Remove this widget from your dashboard?",
@@ -1943,7 +2137,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const title = document.getElementById("heroTitle");
       if (title) title.textContent = HERO_TITLES[view];
       const range = document.getElementById("heroRange");
-      if (range) range.textContent = `${HERO_RANGES[view]} · all time`;
+      if (range) range.textContent = `${HERO_RANGES[view]} · ${range.dataset.periodLabel || "All time"}`;
       if (typeof redrawChartHost === "function") redrawChartHost(heroChart);
     };
     balanceCards.forEach((card) => {
@@ -1958,6 +2152,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const pinnedEditBtn = document.getElementById("pinnedEditBtn");
   if (pinnedEditBtn) {
     pinnedEditBtn.addEventListener("click", () => setEditMode(!state.editMode));
+    document.getElementById("pinnedAddSection")?.addEventListener("click", () => addLayoutItem("section"));
+    document.getElementById("pinnedAddDivider")?.addEventListener("click", () => addLayoutItem("divider"));
     let move = null, resize = null;
 
     document.addEventListener("pointerdown", (e) => {
@@ -2039,7 +2235,17 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (!move) return;
-      if (move.moved && move.target) {
+      if (move.moved && move.target && (isLayoutCard(move.card) || isLayoutCard(move.target))) {
+        // A title or divider moves to where it's dropped (as does a widget
+        // dropped on one), keeping its size: before the target when moving
+        // up, after it when moving down.
+        const all = Array.from(document.querySelectorAll("#pinnedGrid [data-widget-id]"));
+        if (all.indexOf(move.card) < all.indexOf(move.target)) move.target.after(move.card);
+        else move.target.before(move.card);
+        regroupPinned();
+        if (window.drawChartHosts) drawChartHosts(document.getElementById("pinnedGrid"));
+        persistWidgets(pinnedOrder());
+      } else if (move.moved && move.target) {
         const a = move.card, b = move.target;
         const aCol = a.dataset.widgetCol || "8", aRows = a.dataset.widgetRows || "4";
         const bCol = b.dataset.widgetCol || "8", bRows = b.dataset.widgetRows || "4";
@@ -2085,12 +2291,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const KB_KEY = "glowworm-kb";
     let raf = 0, lastH = -1, lastTop = -1;
     let guess = 0, guessFrom = 0, guessUntil = 0; // height held until the keyboard arrives
+    // With an external keyboard iOS shows no keyboard, only its bar of
+    // arrows and Done along the bottom, and the visible part of the page
+    // doesn't shrink for it. So when the field has focus on iOS and nothing
+    // has shrunk the view, html.kb-bar leaves room for that bar (styles.css).
+    const ios = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const fit = () => {
       let h = vv.height;
       if (guess) {
-        if (performance.now() > guessUntil || h < guessFrom - 120) guess = 0;
-        else h = Math.min(h, guess);
+        if (h < guessFrom - 120) guess = 0;
+        else if (performance.now() > guessUntil) {
+          // The keyboard never came: an external one. Next time, don't
+          // shorten the page for it.
+          guess = 0;
+          try { localStorage.setItem(KB_KEY, JSON.stringify({ screen: window.innerHeight, external: true })); } catch (e) {}
+        } else h = Math.min(h, guess);
       }
+      root.classList.toggle("kb-bar", ios && !guess && window.innerHeight - h < 30);
       const top = vv.offsetTop;
       if (h === lastH && top === lastTop) return;
       const atEnd = list && list.scrollHeight - list.scrollTop - list.clientHeight < 40;
@@ -2112,7 +2329,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const stop = () => {
       cancelAnimationFrame(raf);
       raf = 0; guess = 0; lastH = lastTop = -1;
-      root.classList.remove("kb-fit");
+      root.classList.remove("kb-fit", "kb-bar");
       root.style.removeProperty("--app-h");
       root.style.removeProperty("--app-top");
     };
@@ -2126,12 +2343,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (e.target.closest("button") || !e.cancelable) return;
       if (Math.abs(e.changedTouches[0].clientY - downY) > 10) return; // a drag
       e.preventDefault(); // we focus it ourselves, once it's out of the keyboard's way
-      let left = 0;
+      let left = 0, external = false;
       try {
         const saved = JSON.parse(localStorage.getItem(KB_KEY) || "null");
-        if (saved && saved.screen === window.innerHeight) left = saved.h;
+        if (saved && saved.screen === window.innerHeight) { left = saved.h; external = !!saved.external; }
       } catch (err) {}
-      guess = left || Math.round(window.innerHeight * 0.45);
+      guess = external ? 0 : left || Math.round(window.innerHeight * 0.45);
       guessFrom = vv.height;
       guessUntil = performance.now() + 1000;
       start();
@@ -2335,7 +2552,7 @@ function modelPicker(root) {
   if (!root) return null;
   const input = root.querySelector("input");
   const list = root.querySelector(".model-picker-list");
-  const AUTO = { key: "", id: "", name: "Auto (default model)" };
+  const AUTO = { key: "", id: "", name: input.placeholder || "Auto (default model)" };
   const label = (m) => m.name || m.id;
   const keyOf = (m) => (m.key !== undefined ? m.key : m.id);
   const marker = (m) => (m.short ? `<span class="model-provider" data-provider="${esc(m.provider || "")}">${esc(m.short)}</span>` : "");
@@ -2430,6 +2647,7 @@ function setupAISettings(root) {
   const testList = document.getElementById("aiTestResults");
   const queryPicker = modelPicker(document.getElementById("aiModelQueries"));
   const catPicker = modelPicker(document.getElementById("aiModelCat"));
+  const docPicker = modelPicker(document.getElementById("aiModelDoc"));
   let current = "";
   let keyUnlocked = false;
 
@@ -2543,6 +2761,8 @@ function setupAISettings(root) {
       const models = (b.models || []).map((m) => ({ ...m, key: `${m.provider}:${m.id}`, short: short(m.provider) }));
       queryPicker?.setModels(models, pickerFallback);
       catPicker?.setModels(models, pickerFallback);
+      // Only models that read PDFs themselves.
+      docPicker?.setModels(models, pickerFallback);
       setStatus((b.sources || []).filter((src) => src.error).map((src) =>
         aiProblemHTML(src.label, src.error, "Showing a built-in list of its models instead.")));
     } catch (e) {
@@ -2552,7 +2772,7 @@ function setupAISettings(root) {
 
   const roleModels = () => {
     const out = {};
-    for (const [role, picker] of [["queries", queryPicker], ["categorisation", catPicker]]) {
+    for (const [role, picker] of [["queries", queryPicker], ["categorisation", catPicker], ["documents", docPicker]]) {
       const v = picker ? picker.value : "";
       const i = v.indexOf(":");
       out[role] = i > 0 ? v.slice(i + 1) : "";
@@ -2900,8 +3120,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }).observe(box, { childList: true, subtree: true });
 });
 
+// What a return (a dividend, interest or fee) shows in place of a category.
+const RETURN_KINDS = { dividend: "Dividend", interest: "Interest", fee: "Fee" };
+const returnLabel = (t) => RETURN_KINDS[t.kind] || "Return";
+
 function recurringRowHTML(t) {
-  const cat = t.category ? t.category.name : "Uncategorised";
+  const cat = t.type === "return" ? returnLabel(t) : t.category ? t.category.name : "Uncategorised";
   const amt = fmtMoneySigned(t.amount_minor, t.currency || "GBP");
   const cls = t.type === "transfer" ? "transfer" : t.amount_minor >= 0 ? "pos" : "neg";
   return `<div class="tx-row recurring-row">
@@ -2957,14 +3181,46 @@ const ACCOUNT_BANK_FIELDS = { account_number: "accNumber", sort_code: "accSortCo
 // form that didn't load can't blank them.
 let accountLoaded = null;
 
+// A credit card's opening balance is entered as what was owed, the way its
+// balances are, and stored as a negative.
+const accountIsCredit = () => document.getElementById("accType").value === "credit";
+function syncOpeningLabel() {
+  document.getElementById("accOpeningLabel").textContent = accountIsCredit() ? "Owed at opening" : "Opening balance";
+  syncWrapperFields();
+}
+// Only a savings account has a tax wrapper, and only an ISA can be flexible.
+function syncWrapperFields() {
+  const savings = document.getElementById("accType").value === "savings";
+  document.getElementById("accAdvanced").hidden = !savings;
+  document.getElementById("accFlexibleRow").hidden = !savings || document.getElementById("accWrapper").value !== "isa";
+}
+// A new account's wrapper starts as its name suggests ("Cash ISA",
+// "Lifetime ISA", "SIPP"), until the wrapper is picked by hand.
+function wrapperFromName(name) {
+  if (/\blifetime isa\b/i.test(name) || /\bLISA\b/.test(name)) return "lisa"; // not "Lisa"
+  if (/\b(junior isa|jisa)\b/i.test(name)) return "junior_isa";
+  if (/\bisa\b/i.test(name)) return "isa";
+  if (/\bsipp\b/i.test(name)) return "pension";
+  return "";
+}
+function guessWrapper() {
+  const form = document.getElementById("accountForm");
+  if (form.dataset.accountId || form.dataset.wrapperPicked) return;
+  document.getElementById("accWrapper").value = wrapperFromName(document.getElementById("accTitle").value);
+  syncWrapperFields();
+}
+
 function accountPayload() {
-  const opening = parseFloat(document.getElementById("accOpening").value);
+  const opening = parseFloat(document.getElementById("accOpening").value) * (accountIsCredit() ? -1 : 1);
   const body = {
     name: document.getElementById("accTitle").value.trim(),
     type: document.getElementById("accType").value,
     opening_balance_minor: isNaN(opening) ? 0 : Math.round(opening * 100),
     opening_balance_date: document.getElementById("accOpeningDate").value || "",
   };
+  const wrapper = body.type === "savings" ? document.getElementById("accWrapper").value : "";
+  body.wrapper = wrapper;
+  body.flexible = wrapper === "isa" && document.getElementById("accFlexible").checked;
   const editing = !!document.getElementById("accountForm").dataset.accountId;
   Object.entries(ACCOUNT_BANK_FIELDS).forEach(([key, el]) => {
     const value = document.getElementById(el).value.trim();
@@ -2973,35 +3229,247 @@ function accountPayload() {
   return body;
 }
 
-// A date box wrapped in .date-field shows "Select date" while it's empty.
-// Setting .value from code fires no event, so callers sync it themselves.
-function syncDateField(input) {
-  const wrap = input && input.closest("[data-date-field]");
-  if (wrap) wrap.classList.toggle("is-empty", !input.value);
+// Every date box on the site is drawn the same way: a dd/mm/yyyy text box
+// with a calendar button that opens the browser's date picker. The browsers'
+// own date boxes differ (Safari's shows nothing when empty, Backspace in
+// Chrome blanks the whole value) and can't be restyled consistently, so the
+// real <input type="date"> stays in the page, hidden, and keeps the ISO
+// value that code reads and sets: setting its .value updates the text, and
+// typing a full date sets it and fires input and change on it. On a touch
+// screen the hidden box covers the field, so a tap opens the phone's picker.
+const nativeInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+const isoToDMY = (iso) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+};
+// "15/03/2025", "15/3/2025" and "15-03-2025" read as 2025-03-15; anything
+// that isn't a real day reads as "".
+function dmyToISO(text) {
+  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(String(text).trim());
+  if (!m) return "";
+  const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return "";
+  return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
-document.addEventListener("input", (e) => { if (e.target.type === "date") syncDateField(e.target); });
-document.addEventListener("change", (e) => { if (e.target.type === "date") syncDateField(e.target); });
+// Typing digits fills in the slashes: "1503" becomes "15/03/".
+function dateTyping(v) {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  v = v.replace(/[^\d/]/g, "").replace(/\/{2,}/g, "/");
+  if (/^\d{3,8}$/.test(v)) return [v.slice(0, 2), v.slice(2, 4), v.slice(4)].filter(Boolean).join("/") + (v.length === 4 ? "/" : "");
+  if (/^\d{2}$/.test(v) || /^\d{1,2}\/\d{2}$/.test(v)) return v + "/";
+  return v.slice(0, 10);
+}
+function enhanceDateInput(input) {
+  if (input.dataset.dateBox) return;
+  input.dataset.dateBox = "1";
+  const wrap = document.createElement("span");
+  wrap.className = "date-box";
+  const text = document.createElement("input");
+  text.type = "text";
+  text.className = `${input.className} date-box-text`.trim();
+  text.inputMode = "numeric";
+  text.autocomplete = "off";
+  text.placeholder = "dd/mm/yyyy";
+  text.maxLength = 10;
+  const label = input.getAttribute("aria-label");
+  if (label) text.setAttribute("aria-label", label);
+  if (input.required) { text.required = true; input.required = false; }
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "date-box-btn";
+  btn.tabIndex = -1;
+  btn.setAttribute("aria-label", "Choose a date");
+  btn.innerHTML = '<svg class="icon"><use href="#i-calendar"/></svg>';
+  input.replaceWith(wrap);
+  wrap.append(text, input, btn);
+  input.className = "date-box-native";
+  input.tabIndex = -1;
+  input.setAttribute("aria-hidden", "true");
+  const show = () => {
+    text.value = isoToDMY(nativeInputValue.get.call(input));
+    wrap.classList.remove("invalid");
+  };
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get: () => nativeInputValue.get.call(input),
+    set: (v) => { nativeInputValue.set.call(input, v); show(); },
+  });
+  show();
+  // done: the user has left the box, so a date that isn't one is marked.
+  const commit = (done) => {
+    const iso = dmyToISO(text.value);
+    const ok = !!iso && (!input.min || iso >= input.min) && (!input.max || iso <= input.max);
+    if (done) wrap.classList.toggle("invalid", text.value.trim() !== "" && !ok);
+    else if (ok) wrap.classList.remove("invalid");
+    const next = ok ? iso : "";
+    if (next === nativeInputValue.get.call(input)) return;
+    nativeInputValue.set.call(input, next);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  text.addEventListener("input", (e) => {
+    const atEnd = text.selectionStart === text.value.length;
+    if (atEnd && !String(e.inputType || "").startsWith("delete")) text.value = dateTyping(text.value);
+    commit(false);
+  });
+  text.addEventListener("blur", () => {
+    commit(true);
+    if (nativeInputValue.get.call(input)) show();
+  });
+  text.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") commit(true);
+  });
+  // A date picked in the browser's picker. (While the text box has focus
+  // the events are commit's own, and the text is what the user typed.)
+  const picked = () => { if (document.activeElement !== text) show(); };
+  input.addEventListener("change", picked);
+  input.addEventListener("input", picked);
+  btn.addEventListener("click", () => {
+    try { input.showPicker(); } catch (err) { input.focus(); input.click(); }
+  });
+}
+// Money boxes (input[data-money]) show thousands separators as you type:
+// 10000 reads 10,000. The commas aren't characters you edit: Backspace just
+// after one removes the digit before it, Delete just before one the digit
+// after, and they move as the number grows or shrinks. .value reads and
+// sets the plain number ("10000.5"), so code that parses it needs no
+// change. data-money="k" also takes a trailing k for thousands ("50k"),
+// which parseMoneyInput reads.
+function formatMoneyTyping(raw, allowK) {
+  let v = String(raw).replace(/[^\d.\-kK]/g, "");
+  const neg = v.startsWith("-");
+  const k = allowK && /[kK]$/.test(v);
+  v = v.replace(/[-kK]/g, "");
+  const dot = v.indexOf(".");
+  let int = dot < 0 ? v : v.slice(0, dot);
+  const frac = dot < 0 ? null : v.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+  int = int.replace(/^0+(?=\d)/, "");
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (neg ? "-" : "") + grouped + (frac === null ? "" : "." + frac) + (k ? "k" : "");
+}
+function enhanceMoneyInput(input) {
+  if (input.dataset.moneyBox) return;
+  input.dataset.moneyBox = "1";
+  const allowK = input.dataset.money === "k";
+  if (input.type !== "text") input.type = "text";
+  input.inputMode = "decimal";
+  input.autocomplete = "off";
+  input.removeAttribute("step");
+  const shown = (v) => formatMoneyTyping(v, allowK);
+  // What the box showed before the edit being handled.
+  let last = "";
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get: () => nativeInputValue.get.call(input).replace(/,/g, ""),
+    set: (v) => { nativeInputValue.set.call(input, shown(v == null ? "" : v)); last = nativeInputValue.get.call(input); },
+  });
+  nativeInputValue.set.call(input, shown(nativeInputValue.get.call(input)));
+  last = nativeInputValue.get.call(input);
+  // Reformat, keeping the caret after the same digit it was after.
+  const reformat = (e) => {
+    let cur = nativeInputValue.get.call(input);
+    let caret = input.selectionStart ?? cur.length;
+    // A deletion that only took out a comma (a phone keyboard's Backspace,
+    // which keydown can't see) takes the digit beyond it instead.
+    const kind = String(e.inputType || "");
+    if (kind.startsWith("delete") && cur.length === last.length - 1 && cur.replace(/,/g, "") === last.replace(/,/g, "")) {
+      if (kind === "deleteContentForward") cur = cur.slice(0, caret) + cur.slice(caret + 1);
+      else if (caret > 0) { cur = cur.slice(0, caret - 1) + cur.slice(caret); caret--; }
+    }
+    const before = cur.slice(0, caret).replace(/,/g, "").length;
+    const next = shown(cur);
+    last = next;
+    if (next === nativeInputValue.get.call(input)) return;
+    nativeInputValue.set.call(input, next);
+    let pos = 0;
+    for (let seen = 0; pos < next.length && seen < before; pos++) if (next[pos] !== ",") seen++;
+    input.setSelectionRange(pos, pos);
+  };
+  input.addEventListener("input", reformat);
+  input.addEventListener("focus", () => { last = nativeInputValue.get.call(input); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Backspace" && e.key !== "Delete") return;
+    const { selectionStart: a, selectionEnd: b } = input;
+    if (a !== b) return;
+    const cur = nativeInputValue.get.call(input);
+    // Step over the comma so the key removes the digit beyond it.
+    if (e.key === "Backspace" && cur[a - 1] === ",") input.setSelectionRange(a - 1, a - 1);
+    if (e.key === "Delete" && cur[a] === ",") input.setSelectionRange(a + 1, a + 1);
+  });
+}
+
+const enhanceFields = (root) => {
+  root.querySelectorAll?.('input[type="date"]').forEach(enhanceDateInput);
+  root.querySelectorAll?.("input[data-money]").forEach(enhanceMoneyInput);
+};
+document.addEventListener("DOMContentLoaded", () => {
+  enhanceFields(document);
+  // Boxes drawn later, such as the transaction editor's.
+  new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((n) => {
+    if (n.nodeType !== 1) return;
+    if (n.matches('input[type="date"]')) enhanceDateInput(n);
+    else if (n.matches("input[data-money]")) enhanceMoneyInput(n);
+    else enhanceFields(n);
+  }))).observe(document.body, { childList: true, subtree: true });
+});
+
+// A new account's details survive the pop-up closing (Escape, Cancel, a
+// click outside) until the page is left: Add account brings them back.
+// They're only kept in memory.
+let accountDraft = null;
+const ACCOUNT_DRAFT_FIELDS = ["accTitle", "accType", "accWrapper", "accOpening", "accOpeningDate"];
+function keepAccountDraft() {
+  const form = document.getElementById("accountForm");
+  if (!form || form.dataset.accountId || form.dataset.saved) return;
+  const fields = [...ACCOUNT_DRAFT_FIELDS, ...Object.values(ACCOUNT_BANK_FIELDS)];
+  const draft = {};
+  fields.forEach((x) => (draft[x] = document.getElementById(x).value));
+  // A date half typed in isn't a value yet, so keep what the box shows.
+  draft.dateText = document.getElementById("accOpeningDate").parentNode.querySelector(".date-box-text")?.value || "";
+  draft.flexible = document.getElementById("accFlexible").checked;
+  draft.wrapperPicked = form.dataset.wrapperPicked || "";
+  const touched = fields.some((x) => x !== "accType" && draft[x].trim() !== "") || draft.accType !== "debit" || draft.dateText.trim() !== "";
+  accountDraft = touched ? draft : null;
+}
+function restoreAccountDraft() {
+  if (!accountDraft) return;
+  Object.entries(accountDraft).forEach(([x, v]) => {
+    const el = document.getElementById(x);
+    if (el) el.value = v;
+  });
+  document.getElementById("accFlexible").checked = !!accountDraft.flexible;
+  if (accountDraft.wrapperPicked) document.getElementById("accountForm").dataset.wrapperPicked = "1";
+  const text = document.getElementById("accOpeningDate").parentNode.querySelector(".date-box-text");
+  if (text && !accountDraft.accOpeningDate) text.value = accountDraft.dateText;
+}
 
 function openAccountForm(id) {
   const modal = document.getElementById("accountModal");
   const form = document.getElementById("accountForm");
   form.dataset.accountId = id || "";
+  delete form.dataset.saved;
+  delete form.dataset.wrapperPicked;
   delete modal.dataset.changed;
+  document.getElementById("accAdvanced").open = false;
   document.getElementById("accSaveBtn").textContent = id ? "Save changes" : "Add account";
   document.getElementById("accountModalTitle").textContent = id ? "Account settings" : "Add account";
   document.getElementById("accountModalSub").textContent = id ? "Edit this account's details." : "Add a new account to Glowworm.";
   document.getElementById("accDangerZone").hidden = !id;
   accountLoaded = null;
-  ["accTitle", "accOpening", "accOpeningDate", ...Object.values(ACCOUNT_BANK_FIELDS)].forEach((x) => (document.getElementById(x).value = ""));
-  syncDateField(document.getElementById("accOpeningDate"));
+  ["accTitle", "accWrapper", "accOpening", "accOpeningDate", ...Object.values(ACCOUNT_BANK_FIELDS)].forEach((x) => (document.getElementById(x).value = ""));
+  document.getElementById("accFlexible").checked = false;
   if (id) {
     fetch(`/api/v1/accounts/${id}`).then((r) => jsonOk(r)).then((a) => {
       if (form.dataset.accountId !== id) return;
       document.getElementById("accTitle").value = a.name || "";
       document.getElementById("accType").value = a.type || "debit";
-      document.getElementById("accOpening").value = a.opening_balance_minor != null ? (a.opening_balance_minor / 100).toFixed(2) : "";
+      document.getElementById("accWrapper").value = a.wrapper || "";
+      document.getElementById("accFlexible").checked = !!a.flexible;
+      document.getElementById("accOpening").value = a.opening_balance_minor != null ? ((a.type === "credit" ? -1 : 1) * a.opening_balance_minor / 100).toFixed(2) : "";
+      syncOpeningLabel();
       document.getElementById("accOpeningDate").value = a.opening_balance_date || "";
-      syncDateField(document.getElementById("accOpeningDate"));
       accountLoaded = {};
       Object.entries(ACCOUNT_BANK_FIELDS).forEach(([key, el]) => {
         accountLoaded[key] = a[key] || "";
@@ -3010,7 +3478,9 @@ function openAccountForm(id) {
     }).catch((e) => toast(e.message || "Could not load account"));
   } else {
     document.getElementById("accType").value = "debit";
+    restoreAccountDraft();
   }
+  syncOpeningLabel();
   modal.hidden = false;
   modal.scrollTop = 0;
   // Only a new account starts in the Name box, and not on a touch screen,
@@ -3045,6 +3515,178 @@ function parseMoneyInput(raw) {
 }
 const signedMoney = (minor, cc) => (minor < 0 ? "−" : "") + fmtMoneyMinor(minor, cc);
 
+// How up to date each savings balance is, fetched again after one changes:
+// the Savings cards' "Updated …" lines and alerts, the tab's count and the
+// app icon's badge.
+function refreshSavingsStatus() {
+  fetch("/api/v1/savings/status").then((r) => jsonOk(r)).then((st) => {
+    document.querySelectorAll("[data-savings-account]").forEach((card) => {
+      const a = st.accounts && st.accounts[card.dataset.savingsAccount];
+      if (!a) return;
+      card.classList.toggle("is-due", a.due);
+      const age = card.querySelector(".savings-age");
+      if (!age) return;
+      age.classList.toggle("due", a.due);
+      age.innerHTML = (a.due ? '<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>' : "") + esc(a.text);
+      const ret = card.querySelector("[data-savings-returns]");
+      if (ret) {
+        // Rendered by the server (frag_savings_returns.html), as on the page.
+        ret.hidden = !a.returns_html;
+        ret.innerHTML = a.returns_html || "";
+        const wrap = card.querySelector("[data-savings-returns-wrap]");
+        if (wrap) wrap.hidden = !a.returns_html;
+      }
+      const hold = card.querySelector("[data-savings-holdings]");
+      if (hold && a.holdings_html !== undefined) {
+        // Rendered by the server too (frag_savings_holdings.html); a form
+        // that was open stays open.
+        const open = [...hold.querySelectorAll("details")].map((d) => d.open);
+        hold.innerHTML = a.holdings_html;
+        hold.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
+        initHoldingForms(hold);
+      }
+    });
+    const n = st.due || 0;
+    const tab = document.querySelector('.tabnav a[href="/savings"]');
+    let dot = tab && tab.querySelector(".tab-dot");
+    if (tab && n > 0 && !dot) {
+      dot = document.createElement("span");
+      dot.className = "tab-dot";
+      tab.appendChild(dot);
+    }
+    if (dot && n > 0) {
+      dot.textContent = String(n);
+      dot.dataset.balancesDue = String(n);
+      dot.title = `${n} balance${n === 1 ? "" : "s"} to update`;
+      dot.setAttribute("aria-label", `${n} to update`);
+    } else if (dot) dot.remove();
+    if ("setAppBadge" in navigator && window.isSecureContext) (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  }).catch(() => {});
+}
+
+// A savings card's holdings (frag_savings_holdings.html): record how many
+// units of an investment are held on a day, or set an investment's price.
+// Either is logged and can be undone from History.
+function initHoldingForms(root) {
+  // Setting a price takes a price per unit or a worth in all: typing one clears the other.
+  root.querySelectorAll('[data-holding-form="price"]').forEach((form) => {
+    form.addEventListener("input", (e) => {
+      const other = { price: "value", value: "price" }[e.target.name];
+      if (other && e.target.value) form.elements[other].value = "";
+    });
+  });
+  root.querySelectorAll('[data-holding-form] input[type="date"]').forEach((d) => {
+    if (!d.value) d.value = localISODate();
+    d.max = localISODate();
+  });
+}
+
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-holding-form]");
+  if (!form) return;
+  e.preventDefault();
+  const id = form.closest("[data-account-id]").dataset.accountId;
+  const page = form.closest("[data-holding-page]");
+  const f = (n) => (form.elements[n] ? form.elements[n].value.trim() : "");
+  const num = (n) => f(n).replace(/,/g, "");
+  let url, body, done, method = "POST";
+  switch (form.dataset.holdingForm) {
+    case "record":
+      url = `/api/v1/accounts/${id}/holdings`;
+      body = { name: f("investment"), isin: f("isin"), ticker: f("ticker"), quantity: num("quantity"), cost: num("cost"), value: num("value"), date: f("date") };
+      done = "Holding recorded";
+      break;
+    case "price":
+      url = `/api/v1/accounts/${id}/instruments/${encodeURIComponent(page.dataset.instrumentId)}/prices`;
+      if (!num("price") && !num("value")) { toast("Enter the price of one unit, or what it's worth in all"); return; }
+      body = { price: num("price"), value: num("value"), date: f("date") };
+      done = "Price set";
+      break;
+    case "event":
+      url = `/api/v1/accounts/${id}/holding-events/${encodeURIComponent(form.closest("[data-event-id]").dataset.eventId)}`;
+      body = { type: f("type"), date: f("date"), quantity: num("quantity"), amount: num("amount"), price: num("price") };
+      done = "Saved";
+      method = "PATCH";
+      break;
+    default:
+      return;
+  }
+  const btn = form.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+    body: JSON.stringify(body),
+  }).then(async (r) => {
+    if (!r.ok) { toast(await apiErrorText(r, "Could not save that")); return; }
+    // An investment's page is drawn by the server: load it again.
+    if (page) { reloadWithToast(done); return; }
+    toast(done);
+    form.closest("details").open = false;
+    refreshSavingsStatus();
+  }).catch(() => toast("Could not save that")).finally(() => { btn.disabled = false; });
+});
+
+// An investment's page lists its buys, sells and recorded holdings; each
+// opens a form in place to change or delete it.
+document.addEventListener("click", (e) => {
+  const edit = e.target.closest("[data-event-edit]");
+  const cancel = e.target.closest("[data-event-cancel]");
+  const del = e.target.closest("[data-event-delete]");
+  if (cancel) { cancel.closest("form").remove(); return; }
+  if (del) {
+    const li = del.closest("[data-event-id]");
+    const id = li.closest("[data-account-id]").dataset.accountId;
+    const what = li.querySelector(".holding-event-label").textContent;
+    showConfirm("Delete this entry?", `${what} on ${li.querySelector(".holding-event-sub").textContent.split(" · ")[0]} is removed. You can undo this from History.`, "Delete", () => {
+      fetch(`/api/v1/accounts/${id}/holding-events/${encodeURIComponent(li.dataset.eventId)}`, { method: "DELETE", headers: { "X-CSRF-Token": csrfToken() } })
+        .then(async (r) => {
+          if (!r.ok) { toast(await apiErrorText(r, "Could not delete that")); return; }
+          reloadWithToast("Deleted");
+        }).catch(() => toast("Could not delete that"));
+    }, "danger");
+    return;
+  }
+  if (!edit) return;
+  const li = edit.closest("[data-event-id]");
+  if (li.querySelector("form")) return;
+  const d = li.dataset;
+  const trade = d.type !== "holding";
+  const sym = li.closest("[data-holding-page]").querySelector(".field-unit-symbol")?.textContent || "";
+  const form = document.createElement("form");
+  form.className = "holding-form";
+  form.dataset.holdingForm = "event";
+  form.innerHTML = `
+    <div class="holding-form-row">
+      ${trade ? `<label class="holding-field"><span>Type</span><select class="field select" name="type">
+        <option value="buy"${d.type === "buy" ? " selected" : ""}>Buy</option><option value="sell"${d.type === "sell" ? " selected" : ""}>Sell</option></select></label>` : ""}
+      <label class="holding-field"><span>Date</span><input class="field" type="date" name="date" value="${esc(d.date)}" required /></label>
+    </div>
+    <div class="holding-form-row">
+      <label class="holding-field"><span>Units</span><input class="field" name="quantity" inputmode="decimal" autocomplete="off" value="${esc(d.units)}" required /></label>
+      <label class="holding-field"><span>${trade ? "Total" : 'Cost in all <span class="muted">optional</span>'}</span>
+        <span class="field-unit"><span class="field-unit-symbol">${esc(sym)}</span><input class="field" name="amount" data-money inputmode="decimal" autocomplete="off" value="${esc(d.amount)}"${trade ? " required" : ""} /></span></label>
+      ${trade ? `<label class="holding-field"><span>Price per unit <span class="muted">optional</span></span>
+        <span class="field-unit"><span class="field-unit-symbol">${esc(sym)}</span><input class="field" name="price" inputmode="decimal" autocomplete="off" value="${esc(d.price)}" /></span></label>` : ""}
+    </div>
+    <div class="holding-form-actions">
+      <button class="btn btn-primary" type="submit">Save</button>
+      <button class="btn btn-ghost" type="button" data-event-cancel>Cancel</button>
+      <span class="spacer"></span>
+      <button class="btn btn-danger" type="button" data-event-delete>Delete</button>
+    </div>`;
+  li.appendChild(form);
+  // A price read from the statement no longer fits once the units or the
+  // total change: left blank, it's worked out from them.
+  const price = form.elements.price;
+  if (price) {
+    form.addEventListener("input", (ev) => {
+      if ((ev.target.name === "quantity" || ev.target.name === "amount") && price.value === d.price) price.value = "";
+    });
+  }
+  form.elements.quantity.focus();
+});
+
 // A balance panel (frag_balance_panel.html) records an account's balance on
 // a day: a savings account's value on the Savings tab, or the balance a bank
 // statement shows for a current or credit account on History, which is
@@ -3069,11 +3711,13 @@ function initBalancePanel(root, onChange) {
       q("asof").hidden = !items.length;
       q("history").hidden = !items.length;
       q("count").textContent = items.length ? `(${items.length})` : "";
-      list.innerHTML = items.map((v) => `<li data-valuation-id="${esc(v.id)}">
+      const diffs = b.diffs || {};
+      list.innerHTML = items.map((v) => { const d = diffs[v.id]; return `<li data-valuation-id="${esc(v.id)}">
           <span class="valuation-date">${esc(dayMonthYearJS(v.date))}</span>
           <span class="valuation-value">${esc(shown(v.value_minor))}</span>
+          ${d ? `<span class="valuation-diff ${esc(d.class)}" title="${esc(d.title)}">${esc(d.text)}</span>` : '<span class="valuation-diff"></span>'}
           <button type="button" class="widget-btn" data-valuation-delete title="Delete" aria-label="Delete"><svg class="icon"><use href="#i-close"/></svg></button>
-        </li>`).join("");
+        </li>`; }).join("");
     }).catch(() => {});
   };
   list.addEventListener("click", (e) => {
@@ -3121,8 +3765,10 @@ function initBalancePanel(root, onChange) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Savings tab: one panel per savings account.
-  document.querySelectorAll("#view-savings [data-balance-panel]").forEach((p) => initBalancePanel(p));
+  // Savings tab: one panel per savings account. A balance recorded or
+  // deleted there updates the cards' alerts and the tab's count in place.
+  document.querySelectorAll("#view-savings [data-balance-panel]").forEach((p) => initBalancePanel(p, refreshSavingsStatus));
+  document.querySelectorAll("#view-savings [data-savings-holdings], #view-savings [data-holding-page]").forEach(initHoldingForms);
   // History: the Reconciled card opens a statement balance for a current or
   // credit account; closing it after a change reloads the page's figures.
   const modal = document.getElementById("reconcileModal");
@@ -3132,9 +3778,18 @@ document.addEventListener("DOMContentLoaded", () => {
   modal.querySelectorAll("[data-balance-panel]").forEach((p) => initBalancePanel(p, () => { modal.dataset.changed = "1"; }));
   select?.addEventListener("change", show);
   if (select) show();
-  document.getElementById("reconcileOpen")?.addEventListener("click", () => {
+  const open = () => {
     modal.hidden = false;
     modal.scrollTop = 0;
+  };
+  document.getElementById("reconcileOpen")?.addEventListener("click", open);
+  // An account in the statement checks with nothing recorded opens it there.
+  document.getElementById("reconTables")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-recon-record]");
+    if (!b || !select) return;
+    select.value = b.dataset.reconRecord;
+    show();
+    open();
   });
   modal.querySelectorAll("[data-close-reconcile]").forEach((b) => b.addEventListener("click", () => closeModal("reconcileModal")));
   modal.addEventListener("click", (e) => { if (e.target === modal) closeModal("reconcileModal"); });
@@ -3160,6 +3815,8 @@ function saveAccount() {
     return r.json();
   }).then((acct) => {
     if (!acct) return;
+    document.getElementById("accountForm").dataset.saved = "1";
+    accountDraft = null;
     closeModal("accountModal");
     toast("Account saved");
     location.reload();
@@ -3172,6 +3829,12 @@ document.addEventListener("DOMContentLoaded", () => {
     card.addEventListener("click", () => openAccountForm(card.dataset.accountForm)));
   document.getElementById("accSaveBtn")?.addEventListener("click", (e) => { e.preventDefault(); saveAccount(); });
   document.getElementById("accCancelBtn")?.addEventListener("click", () => closeModal("accountModal"));
+  document.getElementById("accType")?.addEventListener("change", syncOpeningLabel);
+  document.getElementById("accWrapper")?.addEventListener("change", () => {
+    document.getElementById("accountForm").dataset.wrapperPicked = "1";
+    syncWrapperFields();
+  });
+  document.getElementById("accTitle")?.addEventListener("input", guessWrapper);
   document.querySelectorAll("[data-action='close-account']").forEach((b) => b.addEventListener("click", () => closeModal("accountModal")));
   // The new-transaction modal is wired in the boot handler (guarded by
   // #newTxBtn). An unguarded copy here threw on pages without it and killed
@@ -3726,6 +4389,21 @@ document.addEventListener("DOMContentLoaded", () => {
     tr.classList.add("editing");
     openEditor(tr, id);
   };
+  // Unlinked transfers: link a row to its likely other side.
+  body.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-link-tx]");
+    if (!btn) return;
+    btn.disabled = true;
+    fetch(`/api/v1/transactions/${encodeURIComponent(btn.dataset.linkTx)}/link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+      body: JSON.stringify({ counterpart_id: btn.dataset.linkTo }),
+    }).then(async (r) => {
+      if (!r.ok) { toast(await apiErrorText(r, "Could not link")); btn.disabled = false; return; }
+      toast("Transfer linked");
+      location.reload();
+    }).catch(() => { toast("Could not link"); btn.disabled = false; });
+  });
   body.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-edit-tx]");
     if (!btn) return;
@@ -3760,9 +4438,13 @@ document.addEventListener("DOMContentLoaded", () => {
       editor.id = "txEditorRow";
       editor.dataset.txId = id;
       const linked = !!t.transfer_id;
+      // A dividend, interest or fee takes no category.
+      const isReturn = t.type === "return";
       const cats = window.__CAT_OPTIONS__ || [];
       const accounts = window.__ACCOUNT_OPTIONS__ || [];
       const internalCat = cats.find((c) => c.internal);
+      // A dividend into a savings account can be linked to the investment that paid it.
+      const linkable = t.kind === "dividend" && (accounts.find((a) => a.id === t.account_id) || {}).type === "savings";
       // The transfer link only applies to a transfer: one already linked, or
       // one in the Internal transfer category.
       const isTransfer = () => linked || (!!internalCat && document.getElementById("txeCategory").value === internalCat.id);
@@ -3780,10 +4462,14 @@ document.addEventListener("DOMContentLoaded", () => {
             <input class="field" type="text" id="txeDescription" value="${esc(t.description)}" placeholder="e.g. Tesco Express" />
           </label>
           <label class="tx-field">Category
-            <select class="field" id="txeCategory" ${linked ? "disabled" : ""}>
-              ${linked ? `<option selected>Internal transfer</option>` : `<option value="">Select category…</option>` + cats.map((c) => `<option value="${esc(c.id)}"${t.category && t.category.id === c.id ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
+            <select class="field" id="txeCategory" ${linked || isReturn ? "disabled" : ""}>
+              ${isReturn ? `<option value="" selected>${esc(returnLabel(t))}</option>` : linked ? `<option selected>Internal transfer</option>` : `<option value="">Select category…</option>` + cats.map((c) => `<option value="${esc(c.id)}"${t.category && t.category.id === c.id ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
             </select>
           </label>
+          ${linkable ? `<label class="tx-field">Investment
+            <input class="field" type="text" id="txeInvestment" list="txeInvestments" placeholder="Not linked" autocomplete="off" />
+            <datalist id="txeInvestments"></datalist>
+          </label>` : ""}
           <div class="tx-field tx-link-field" id="txeTransferField" hidden>
             <span>Transfer link${linked ? "" : ` <span class="tx-link-hint">the other side of this transfer, in another account</span>`}</span>
             ${linked
@@ -3791,7 +4477,7 @@ document.addEventListener("DOMContentLoaded", () => {
               : `<input type="hidden" id="txeCounterpart" value="" /><div class="tx-link-list" id="txeLinkList" role="radiogroup" aria-label="Transfer link"><div class="tx-link-empty">Looking for the other side…</div></div>`}
           </div>
           <label class="tx-field">Amount
-            <input class="field" type="number" step="0.01" id="txeAmount" value="${(t.amount_minor / 100).toFixed(2)}" />
+            <input class="field" type="text" data-money id="txeAmount" value="${(t.amount_minor / 100).toFixed(2)}" />
           </label>
           <div class="tx-editor-actions">
             ${linked ? `<button class="btn btn-ghost btn-xs" id="txeUnlink" type="button">Break link</button>` : ""}
@@ -3880,9 +4566,32 @@ document.addEventListener("DOMContentLoaded", () => {
       syncTransferField();
       catSel.addEventListener("change", syncTransferField);
       document.getElementById("txeCancel").addEventListener("click", closeEditor);
-      const editorState = () => ["txeDate", "txeAccount", "txeDescription", "txeCategory", "txeCounterpart", "txeAmount"]
+      const fieldsState = () => ["txeDate", "txeAccount", "txeDescription", "txeCategory", "txeCounterpart", "txeAmount"]
         .map((x) => document.getElementById(x)?.value ?? "").join("\u0000");
-      const initialState = editorState();
+      const investmentInput = document.getElementById("txeInvestment");
+      let initialInvestment = "";
+      const editorState = () => fieldsState() + "\u0000" + (investmentInput ? investmentInput.value.trim() : "");
+      let initialState = editorState();
+      const initialFields = fieldsState();
+      if (investmentInput) {
+        fetch("/api/v1/instruments").then((r) => jsonOk(r)).then((b) => {
+          const items = b.items || [];
+          document.getElementById("txeInvestments").innerHTML = items.map((i) => `<option value="${esc(i.name)}"></option>`).join("");
+          const cur = items.find((i) => i.id === t.instrument_id);
+          if (cur && !investmentInput.value) investmentInput.value = cur.name;
+          initialInvestment = cur ? cur.name : "";
+          initialState = fieldsState() + "\u0000" + initialInvestment;
+        }).catch(() => {});
+      }
+      // Linking to an investment is saved on its own, after the other fields.
+      const saveInvestment = () => {
+        if (!investmentInput || investmentInput.value.trim() === initialInvestment) return Promise.resolve();
+        return fetch(`/api/v1/transactions/${id}/investment`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+          body: JSON.stringify({ name: investmentInput.value.trim() }),
+        }).then(async (r) => { if (!r.ok) throw new Error(await apiErrorText(r, "Could not link that")); });
+      };
       editorSave = () => {
         if (editorState() === initialState) return false;
         document.getElementById("txeSave").click();
@@ -3908,11 +4617,15 @@ document.addEventListener("DOMContentLoaded", () => {
           });
           return;
         }
+        if (fieldsState() === initialFields) {
+          saveInvestment().then(() => { toast("Transaction updated"); location.reload(); }).catch((err) => toast(err.message));
+          return;
+        }
         const body = {
           date, description,
           account_id: linked ? undefined : document.getElementById("txeAccount").value,
           amount_minor: Math.round(amount * 100),
-          category_id: (!linked && document.getElementById("txeCategory").value) || null,
+          category_id: (!linked && !isReturn && document.getElementById("txeCategory").value) || null,
           // Refused if it was changed on another device since this opened.
           expected_updated_at: t.updated_at,
         };
@@ -3922,9 +4635,10 @@ document.addEventListener("DOMContentLoaded", () => {
           body: JSON.stringify(body),
         }).then(async (r) => {
           if (!r.ok) { toast(await apiErrorText(r, "Could not save")); return; }
+          await saveInvestment();
           toast("Transaction updated");
           location.reload();
-        }).catch(() => toast("Could not save"));
+        }).catch((err) => toast(err.message || "Could not save"));
       });
       const unlink = document.getElementById("txeUnlink");
       if (unlink) {
@@ -3984,12 +4698,21 @@ document.addEventListener("DOMContentLoaded", () => {
     try { id = localStorage.getItem("glowworm-import-account") || ""; } catch (e) {}
     return accounts.some((a) => a.id === id) ? id : (accounts[0] ? accounts[0].id : "");
   };
-  const upload = (file) => {
+  // PDFs can go several at once (a statement a month, say), to be read by
+  // the AI; any other file goes on its own.
+  const isPDF = (f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf";
+  const upload = (list) => {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    if (files.length > 1 && !files.every(isPDF)) {
+      flowMessage("Only PDFs can be imported several at once. Import other files one at a time.", true);
+      return;
+    }
     const fd = new FormData();
-    fd.append("file", file);
+    files.forEach((f) => fd.append("file", f));
     const acc = lastImportAccount();
     if (acc) fd.append("account_id", acc);
-    flowMessage(`<span class="spinner"></span> Reading ${esc(file.name)}…`);
+    flowMessage(`<span class="spinner"></span> ${files.length > 1 ? `Uploading ${files.length} PDFs…` : `Reading ${esc(files[0].name)}…`}`);
     dataVersion.hold(); // the import's review lives only on this page
     fetch("/api/v1/imports", {
       method: "POST",
@@ -4011,12 +4734,12 @@ document.addEventListener("DOMContentLoaded", () => {
   dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
   dropzone.addEventListener("drop", (e) => {
     e.preventDefault(); dropzone.classList.remove("drag");
-    if (e.dataTransfer.files.length) upload(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files.length) upload(e.dataTransfer.files);
   });
   // The whole box opens the picker; the inner "browse files" button just bubbles here.
   dropzone.addEventListener("click", (e) => { if (e.target !== fileInput) fileInput.click(); });
   fileInput.addEventListener("change", () => {
-    if (fileInput.files.length) upload(fileInput.files[0]);
+    if (fileInput.files.length) upload(fileInput.files);
     fileInput.value = "";
   });
 
@@ -4051,16 +4774,36 @@ document.addEventListener("DOMContentLoaded", () => {
     ["direction", "Amount plus a debit/credit column"],
   ];
 
+  // What a type column's values can mean (importer/kinds.go). The direction
+  // of those that only go one way comes from the kind, not the amount.
+  const KIND_OPTIONS = [
+    ["", "Spending or income"], ["deposit", "Paid in"], ["withdrawal", "Taken out"],
+    ["dividend", "Dividend"], ["interest", "Interest"], ["fee", "Fee"], ["trade", "Buy or sell"], ["skip", "Leave out"],
+  ];
+  // Columns that say which investment a row is for, and a trade's details.
+  const HOLDING_FIELDS = [
+    ["isin", "mapISIN", "ISIN"], ["ticker", "mapTicker", "Ticker"], ["quantity", "mapQuantity", "Units"],
+    ["price", "mapPrice", "Price per unit"], ["side", "mapSide", "Buy or sell"],
+  ];
+  const kindSign = (kind, minor) => (kind === "deposit" || kind === "dividend" ? Math.abs(minor)
+    : kind === "withdrawal" || kind === "fee" ? -Math.abs(minor) : minor);
+
   function selectionsFrom(det) {
     const by = (role) => (det.columns || []).find((c) => c.role === role)?.source || "";
     const amount = det.amount || {};
+    const hasKinds = det.kinds && Object.keys(det.kinds).length > 0;
     const sel = {
+      type: hasKinds ? by("type_hint") : "", kinds: Object.assign({}, det.kinds || {}),
       date: by("date"), description: by("description"), memo: by("memo"), payee: by("destination"),
       amount: by("amount"), amountIn: by("amount_in"), amountOut: by("amount_out"),
       direction: amount.direction_column || "", outValues: amount.out_values || [],
       currency: by("currency"), origAmount: by("original_amount"), origCurrency: by("original_currency"),
       fxRates: Object.assign({}, det.fx_rates || {}),
     };
+    // A saved mapping from before investments were read doesn't have
+    // these; the server suggests them.
+    const suggested = (role) => (det.suggested || []).find((c) => c.role === role)?.source || "";
+    HOLDING_FIELDS.forEach(([role]) => { sel[role] = by(role) || suggested(role); });
     sel.amountMode = sel.direction ? "direction"
       : (sel.amountIn || sel.amountOut) && !sel.amount ? "split"
       : amount.sign === "inverted" ? "inverted" : "signed";
@@ -4081,10 +4824,9 @@ document.addEventListener("DOMContentLoaded", () => {
     return [...new Set(sampleBody.map((r) => String(r[i] || "").trim()).filter(Boolean))];
   }
 
-  function mappingFormHTML(sel, headers, changed, target) {
-    const row = (key, label, hint, body) => `<div class="map-field${changed.has(key) ? " mapping-changed" : ""}" data-field="${key}">
-        <div class="map-field-label"><strong>${label}</strong>${hint ? `<span class="muted">${hint}</span>` : ""}
-          ${changed.has(key) ? '<span class="badge badge-transfer">AI changed</span>' : ""}</div>
+  function mappingFormHTML(sel, headers, target) {
+    const row = (key, label, hint, body) => `<div class="map-field" data-field="${key}">
+        <div class="map-field-label"><strong>${label}</strong>${hint ? `<span class="muted">${hint}</span>` : ""}</div>
         <div class="map-field-body">${body}</div>
       </div>`;
     const modes = AMOUNT_MODES.map(([v, label]) => `<label class="map-radio">
@@ -4133,6 +4875,10 @@ document.addEventListener("DOMContentLoaded", () => {
           <div class="map-sub"><label class="map-sub-label" for="mapOrigCurrency">Currency</label>${columnSelectHTML("mapOrigCurrency", headers, sel.origCurrency)}</div>
         </details>`)}
       ${row("payee", "Payee", "", columnSelectHTML("mapPayee", headers, sel.payee))}
+      ${row("type", "Type", "For savings and investments: dividends, interest, top-ups, trades", `${columnSelectHTML("mapType", headers, sel.type)}
+        <div class="map-kinds" id="mapKinds"></div>`)}
+      ${row("holding", "Investment", "Which holding a dividend or trade is for; its name is the description. Buys and sells need units.",
+        HOLDING_FIELDS.map(([role, id, label]) => `<div class="map-sub"><label class="map-sub-label" for="${id}">${label}</label>${columnSelectHTML(id, headers, sel[role])}</div>`).join(""))}
     </div>`;
   }
 
@@ -4143,7 +4889,14 @@ document.addEventListener("DOMContentLoaded", () => {
       amountMode: document.querySelector('input[name="mapAmountMode"]:checked')?.value || "signed",
       amount: v("mapAmount"), amountIn: v("mapAmountIn"), amountOut: v("mapAmountOut"), direction: v("mapDirection"),
       currency: v("mapCurrency"), origAmount: v("mapOrigAmount"), origCurrency: v("mapOrigCurrency"),
+      type: v("mapType"),
     });
+    HOLDING_FIELDS.forEach(([role, id]) => { out[role] = v(id); });
+    const kindSel = document.querySelectorAll("#mapKinds select[data-kind-value]");
+    if (kindSel.length) {
+      out.kinds = {};
+      kindSel.forEach((el) => { out.kinds[el.dataset.kindValue] = el.value; });
+    }
     const checks = document.querySelectorAll("#mapOutValues input[type=checkbox]");
     if (checks.length) out.outValues = [...checks].filter((c) => c.checked).map((c) => c.value);
     document.querySelectorAll("#mapFx input[data-fx]").forEach((inp) => {
@@ -4174,13 +4927,19 @@ document.addEventListener("DOMContentLoaded", () => {
     add(sel.currency, "currency");
     add(sel.origAmount, "original_amount");
     add(sel.origCurrency, "original_currency");
+    // A type column only means something once one of its values does.
+    const kinds = sel.type && Object.values(sel.kinds).some(Boolean) ? sel.kinds : undefined;
+    if (kinds) {
+      add(sel.type, "type_hint");
+      HOLDING_FIELDS.forEach(([role]) => add(sel[role], role));
+    }
     const amount = {};
     if (sel.amountMode === "inverted") amount.sign = "inverted";
     if (sel.amountMode === "direction") { amount.direction_column = sel.direction; amount.out_values = sel.outValues; }
     return {
       kind: d.kind || "csv", has_header: d.has_header !== false, delimiter: d.delimiter || ",",
       columns: cols, date_format: dateFormat, amount,
-      fx_rates: Object.keys(sel.fxRates).length ? sel.fxRates : undefined,
+      fx_rates: Object.keys(sel.fxRates).length ? sel.fxRates : undefined, kinds,
       sheet: document.getElementById("mapSheet") ? document.getElementById("mapSheet").value : undefined,
       confidence: d.confidence || 0.5,
     };
@@ -4226,6 +4985,26 @@ document.addEventListener("DOMContentLoaded", () => {
         fx.dataset.key = key;
         fx.innerHTML = foreign.length ? `${foreign.map((c) => `<label class="map-fx-row">1 ${esc(c)} = <input class="field" type="number" step="any" min="0" data-fx="${esc(c)}" value="${sel.fxRates[c] || ""}" placeholder="ECB daily rate" /> ${esc(target)}</label>`).join("")}` : "";
       }
+      // Type: what each of the column's values means.
+      const kindsBox = document.getElementById("mapKinds");
+      if (kindsBox.dataset.col !== cur.type) {
+        kindsBox.dataset.col = cur.type;
+        const vals = cur.type ? ((d.values || {})[cur.type] || distinctValues(sampleHeader, sampleBody, cur.type)) : [];
+        const guesses = d.kind_guesses || {};
+        kindsBox.innerHTML = !cur.type ? "" : !vals.length ? '<span class="muted">No values in this column.</span>'
+          : `<ul class="map-kind-list">${vals.map((x) => {
+            const k = x in sel.kinds ? sel.kinds[x] : (guesses[x] || "");
+            return `<li><span class="map-kind-value" title="${esc(x)}">${esc(x)}</span>
+              <select class="field select" data-kind-value="${esc(x)}" aria-label="What ${esc(x)} means">
+                ${KIND_OPTIONS.map(([v, label]) => `<option value="${v}"${v === k ? " selected" : ""}>${label}</option>`).join("")}
+              </select></li>`;
+          }).join("")}</ul>
+            <p class="muted map-kind-hint">Paid in and taken out are transfers from and to your other accounts. Buys and sells update the account's holdings, not its balance. Leave out other moves inside the account, such as currency conversions.</p>`;
+      }
+      // Investment columns matter once there's a type column.
+      const holdingRow = document.querySelector('#mapFields [data-field="holding"]');
+      if (holdingRow) holdingRow.hidden = !cur.type;
+      const kindOf = (r) => (cur.type ? (cur.kinds[String(col(r, cur.type) || "").trim()] ?? (d.kind_guesses || {})[String(col(r, cur.type) || "").trim()] ?? "") : "");
       // Preview: how the first rows will be read.
       const prevEl = document.getElementById("mapAmountPreview");
       const lines = sampleBody.slice(0, 3).map((r) => {
@@ -4242,12 +5021,17 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         }
         if (minor === null) return "";
+        const kind = kindOf(r);
+        minor = kindSign(kind, minor);
         const rowCur = (cur.currency && String(col(r, cur.currency) || "").trim().toUpperCase()) || target;
         // The file's own text, then how it's read: same as the date check.
         const raw = cur.amountMode === "split"
           ? (String(col(r, cur.amountIn) || "").trim() || String(col(r, cur.amountOut) || "").trim())
           : [col(r, cur.amount), cur.amountMode === "direction" ? col(r, cur.direction) : ""].map((x) => String(x || "").trim()).filter(Boolean).join(" ");
-        return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="tx-amount ${minor < 0 ? "neg" : "pos"}">${minor < 0 ? "Money out" : "Money in"} · ${esc(fmtMoneyMinor(minor, rowCur))}</span></li>`;
+        const label = KIND_OPTIONS.find(([v]) => v === kind && v !== "")?.[1];
+        if (kind === "trade") return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="muted">A trade · ${esc(fmtMoneyMinor(Math.abs(minor), rowCur))}</span></li>`;
+        if (kind === "skip") return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="muted">Left out</span></li>`;
+        return `<li><span class="date-raw">${esc(raw)}</span><span class="date-arrow" aria-label="reads as">→</span><span class="tx-amount ${minor < 0 ? "neg" : "pos"}">${label || (minor < 0 ? "Money out" : "Money in")} · ${esc(fmtMoneyMinor(minor, rowCur))}</span></li>`;
       }).filter(Boolean);
       prevEl.innerHTML = lines.length ? `<ul>${lines.join("")}</ul>` : "";
     };
@@ -4258,7 +5042,44 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // back, when set, is where Cancel on the Columns step returns: the review
   // it was opened from.
-  const renderBatch = (b, prev, back) => {
+  // A PDF import is read by the AI before anything else: each statement is
+  // listed with how it's going, then the import carries on to its review.
+  const readPDFs = (b) => {
+    const files = (b.detection && b.detection.files) || [b.filename];
+    openFlow(`
+      <div class="panel category-form pdf-reading">
+        <h3 class="category-form-title"><span class="spinner"></span> Reading ${files.length > 1 ? `${files.length} statements` : "the statement"} with AI</h3>
+        <p class="muted">Each statement can take a minute or two.</p>
+        <ul class="pdf-files">${files.map((f, i) => `<li data-pdf="${i}"><span class="pdf-file-name">${esc(f)}</span><span class="pdf-file-state muted">Waiting</span></li>`).join("")}</ul>
+      </div>`);
+    const state = (i, cls, html) => {
+      const li = flowBox.querySelector(`[data-pdf="${i}"]`);
+      if (!li) return;
+      li.className = cls;
+      li.querySelector(".pdf-file-state").innerHTML = html;
+    };
+    let finished = false;
+    const es = new EventSource(`/api/v1/imports/${b.id}/pdf/stream`);
+    const reload = () => fetch(`/api/v1/imports/${b.id}`).then((r) => jsonOk(r)).then((nb) => {
+      if (nb.status === "detecting") { flowMessage("The statements are still being read. Reload this page in a minute to carry on.", true); return; }
+      renderBatch(nb);
+    }).catch((e) => flowMessage(`Couldn't load the import: ${esc(e.message || "network error")}`, true));
+    es.onmessage = (ev) => {
+      let p;
+      try { p = JSON.parse(ev.data); } catch { return; }
+      if (p.phase === "pdf_start") state(p.index || 0, "reading", '<span class="spinner"></span> Reading…');
+      else if (p.phase === "pdf_done") state(p.index || 0, "done", `<svg class="icon"><use href="#i-check"/></svg> ${plural(p.rows || 0, "transaction")}`);
+      else if (p.phase === "pdf_failed") state(p.index || 0, "failed", `<svg class="icon"><use href="#i-alert"/></svg> ${esc(String(p.message || "").replace(/^[^:]*: /, ""))}`);
+      else if (p.phase === "pdf_complete") { finished = true; es.close(); reload(); }
+      else if (p.phase === "error") { finished = true; es.close(); flowMessage(`Couldn't read the PDFs: ${esc(p.message || "")}`, true); }
+    };
+    // EventSource tries again by itself, and the server picks up the
+    // reading already under way; give up once it has closed for good.
+    es.onerror = () => { if (!finished && es.readyState === EventSource.CLOSED) reload(); };
+  };
+
+  const renderBatch = (b, back) => {
+    if (b.detection && b.detection.kind === "pdf" && b.status === "detecting") { readPDFs(b); return; }
     if (b.status === "failed") {
       const why = b.parse_error || "The file could not be read.";
       openFlow(`
@@ -4275,49 +5096,28 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const d = b.detection || {};
-    const aiProposal = !!d.ai_proposed;
     const sheets = (d.sheets || []).map((s) => `<option value="${esc(s)}"${s === d.sheet ? " selected" : ""}>${esc(s)}</option>`).join("");
     const sel = selectionsFrom(d);
-    // An AI proposal highlights the fields it picked differently.
-    const changed = new Set();
-    if (aiProposal && prev) {
-      const before = selectionsFrom(prev);
-      const same = (keys) => keys.every((k) => String(before[k] || "") === String(sel[k] || ""));
-      if (!same(["date"])) changed.add("date");
-      if (!same(["description", "memo"])) changed.add("description");
-      if (!same(["amountMode", "amount", "amountIn", "amountOut", "direction"])) changed.add("amount");
-      if (!same(["currency", "origAmount", "origCurrency"])) changed.add("currency");
-      if (!same(["payee"])) changed.add("payee");
-    }
-    const nChanged = changed.size;
     const target = d.target_currency || (window.__IMPORT_CURRENCY__ || "GBP");
     const sampleHeader = (d.sample && d.sample[0]) || [];
     const sampleBody = (d.sample || []).slice(1, 5);
     const headerHTML = sampleHeader.map((c) => `<th>${esc(c)}</th>`).join("");
     const sample = sampleBody.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("");
     const title = d.matched_schema ? `Columns · saved format “${esc(d.matched_schema)}”`
-      : aiProposal ? "Columns suggested by the AI"
       : `Columns in ${esc(b.filename || "the file")}`;
     const dateSampleFor = (column) => {
       const i = sampleHeader.indexOf(column);
       return i < 0 ? "" : (sampleBody.find((r) => r[i]) || [])[i] || "";
     };
-    const intro = aiProposal && prev
-      ? `<div class="ai-review-banner">${nChanged ? `The AI changed ${nChanged} field${nChanged === 1 ? "" : "s"} (highlighted).` : "The AI agreed with the existing mapping."}</div>`
-      : "";
     openFlow(`
       <div class="panel category-form">
         <h3 class="category-form-title">${title}</h3>
         ${b.parse_error ? `<p class="login-error">${esc(b.parse_error)}</p>` : ""}
-        ${intro}
-        ${mappingFormHTML(sel, sampleHeader, changed, target)}
+        ${mappingFormHTML(sel, sampleHeader, target)}
         ${sheets ? `<div class="field-row"><label>Sheet</label><select class="field select" id="mapSheet">${sheets}</select></div>` : ""}
         <div class="section-head"><h2>Sample Import</h2></div>
         <div style="overflow-x:auto"><table class="tx-table"><thead><tr>${headerHTML}</tr></thead><tbody>${sample}</tbody></table></div>
         <div class="category-form-actions">
-          ${back ? "" : aiProposal
-            ? (prev ? '<button class="btn btn-ghost" id="mapDiscardAI" type="button">Discard AI proposal</button>' : "")
-            : '<button class="btn btn-ghost" id="mapAI" type="button">Ask AI to detect</button>'}
           <span class="spacer"></span>
           <button class="btn btn-ghost" id="mapCancel" type="button">Cancel</button>
           <button class="btn btn-primary" id="mapApply" type="button">Continue</button>
@@ -4333,10 +5133,6 @@ document.addEventListener("DOMContentLoaded", () => {
     setDateSample();
     wireMappingForm(sel, d, sampleHeader, sampleBody, target);
     document.getElementById("mapDate").addEventListener("change", () => { setDateSample(); refreshDatePreview(); });
-    document.getElementById("mapDiscardAI")?.addEventListener("click", () => {
-      renderBatch(Object.assign({}, b, { detection: prev, parse_error: null }), undefined, back);
-      toast("AI proposal discarded");
-    });
 
     const infoPop = document.getElementById("dateInfoPopover");
     infoPop?.addEventListener("click", (e) => {
@@ -4386,49 +5182,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     refreshDatePreview();
 
-    document.getElementById("mapAI")?.addEventListener("click", (e) => {
-      e.currentTarget.disabled = true;
-      const ncols = (d.columns || []).length;
-      const nrows = Math.max(0, (d.sample || []).length - 1);
-      const panel = document.createElement("div");
-      panel.className = "ai-progress panel";
-      panel.innerHTML = `
-        <div class="ai-progress-head"><span class="spinner"></span> Asking the AI to detect your schema</div>
-        <ul class="ai-progress-steps">
-          <li id="aiStep0" class="active">Preparing ${ncols} column${ncols === 1 ? "" : "s"} and ${nrows} sample row${nrows === 1 ? "" : "s"}…</li>
-          <li id="aiStep1">Waiting for the model to respond…</li>
-          <li id="aiStep2">Validating the proposed mapping…</li>
-        </ul>
-        <div class="muted" id="aiElapsed">Elapsed: 0.0s</div>`;
-      flowBox.querySelector(".category-form").appendChild(panel);
-      const t0 = Date.now();
-      const tick = setInterval(() => {
-        const dt = (Date.now() - t0) / 1000;
-        panel.querySelector("#aiElapsed").textContent = `Elapsed: ${dt.toFixed(1)}s`;
-        if (dt > 1.5) panel.querySelector("#aiStep0").classList.remove("active");
-        if (dt > 1.5) panel.querySelector("#aiStep1").classList.add("active");
-      }, 100);
-      const fail = (msg) => {
-        clearInterval(tick);
-        panel.querySelector(".ai-progress-head").innerHTML = `<strong>AI detection failed</strong>`;
-        toast(msg || "AI detection failed");
-        setTimeout(() => panel.remove(), 1200);
-        const btn = document.getElementById("mapAI");
-        if (btn) btn.disabled = false;
-      };
-      fetch(`/api/v1/imports/${b.id}/schema/ai-detect`, {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrfToken() },
-      }).then(async (r) => {
-        panel.querySelector("#aiStep1").classList.remove("active");
-        panel.querySelector("#aiStep2").classList.add("active");
-        const nb = await r.json().catch(() => ({}));
-        if (!r.ok) { fail(errMessage(nb, r.status)); return; }
-        clearInterval(tick);
-        panel.querySelector(".ai-progress-head").innerHTML = `<strong>Got a proposal · loading it for your review…</strong>`;
-        setTimeout(() => renderBatch(nb, d, back), 350);
-      }).catch(() => fail());
-    });
     document.getElementById("mapApply").addEventListener("click", (e) => {
       const btn = e.currentTarget;
       const chosen = readSelections(sel);
@@ -4455,7 +5208,20 @@ document.addEventListener("DOMContentLoaded", () => {
     type === "income" || c.type === "internal" || c.type === "spend");
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+  // Rows whose statement type decided their category say what they are.
+  const REVIEW_KINDS = { deposit: "Paid in", withdrawal: "Taken out", dividend: "Dividend", interest: "Interest", fee: "Fee" };
+  const isTrade = (row) => row.kind === "buy" || row.kind === "sell";
+  // Dividends, interest and fees are imported as returns, with no category.
+  const isReturnRow = (row) => row.kind in RETURN_KINDS;
+  // "3 dividends, 1 interest payment and 1 fee".
+  const returnsSummary = (rows) => {
+    const n = (k) => rows.filter((r) => r.kind === k).length;
+    const parts = [[n("dividend"), "dividend", "dividends"], [n("interest"), "interest payment", "interest payments"], [n("fee"), "fee", "fees"]]
+      .filter(([c]) => c).map(([c, one, many]) => `${c} ${c === 1 ? one : many}`);
+    return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
+  };
   function sourceBadge(g) {
+    if (g.source === "user" && g.kindLabel) return `<span class="badge badge-soft" title="From the statement's type">${esc(g.kindLabel)}</span>`;
     if (g.source === "user") return '<span class="badge badge-income">You</span>';
     if (g.source === "ai") return `<span class="badge badge-transfer">AI</span>`;
     if (g.source === "local") return '<span class="badge badge-soft">Classifier</span>';
@@ -4465,10 +5231,14 @@ document.addEventListener("DOMContentLoaded", () => {
   function buildReview(body) {
     const R = {
       batchID: body.batch.id, batch: body.batch, aiAvailable: !!body.ai_available,
-      groups: [], byKey: new Map(), dups: [], running: false, finished: false, aiFailed: false,
+      groups: [], byKey: new Map(), dups: [], trades: [], returns: [], running: false, finished: false, aiFailed: false,
+      investments: body.investments || [],
     };
     (body.rows || []).forEach((row) => {
       if (row.duplicate_of) { R.dups.push(row); return; }
+      // Buys and sells go to the account's holdings and need no category.
+      if (isTrade(row)) { R.trades.push(row); return; }
+      if (isReturnRow(row)) { R.returns.push(row); return; }
       let g = R.byKey.get(row.group_key);
       if (!g) {
         g = {
@@ -4488,6 +5258,7 @@ document.addEventListener("DOMContentLoaded", () => {
         g.confidence = row.category_confidence || 0;
         g.suggestion = row.suggested_category_id
           ? { id: row.suggested_category_id, name: row.suggested_category_name, conf: row.suggested_confidence || 0 } : null;
+        g.kindLabel = REVIEW_KINDS[row.kind] || "";
       }
     });
     R.groups.sort((a, b) => (b.rows.length - a.rows.length) || (a.firstLine - b.firstLine));
@@ -4568,21 +5339,65 @@ document.addEventListener("DOMContentLoaded", () => {
     }).catch(() => flowMessage("Couldn't load the review — is the server running?", true));
   };
 
+  // What reading each PDF found, checked against the statement's own
+  // balances, and every transaction read, in statement order, to compare
+  // with the PDFs.
+  function pdfStatementsHTML(d, R) {
+    const sts = d.statements || [];
+    const money = (v, cc) => fmtMoneySigned(Math.round(parseFloat(v) * 100), cc || d.target_currency || "GBP");
+    const items = sts.map((st) => {
+      const period = st.period_start && st.period_end ? `${dayMonthYearJS(st.period_start)} – ${dayMonthYearJS(st.period_end)}` : "";
+      let check = "";
+      if (st.error) check = `<span class="pdf-check bad"><svg class="icon"><use href="#i-alert"/></svg> Couldn't be read: ${esc(st.error)}</span>`;
+      else if (st.mismatch) check = `<span class="pdf-check bad"><svg class="icon"><use href="#i-alert"/></svg> Doesn't add up: the statement goes from ${esc(money(st.opening, st.currency))} to ${esc(money(st.closing, st.currency))}, the transactions read come to ${esc(money(st.sum, st.currency))}. Check for a missing or misread line.</span>`;
+      else if (st.closing) check = `<span class="pdf-check ok"><svg class="icon"><use href="#i-check"/></svg> Adds up to the closing balance, ${esc(money(st.closing, st.currency))}</span>`;
+      else check = `<span class="pdf-check muted">No balances on the statement to check against</span>`;
+      return `<li><div class="pdf-statement-head"><strong>${esc(st.file)}</strong><span class="muted">${esc(period)}${period ? " · " : ""}${plural(st.rows || 0, "transaction")}</span></div>${check}</li>`;
+    }).join("");
+    const rows = R.groups.flatMap((g) => g.rows).concat(R.dups, R.trades, R.returns).sort((a, b) => a.line_no - b.line_no);
+    let at = 0;
+    const tables = sts.filter((st) => st.rows).map((st) => {
+      const mine = rows.slice(at, at + st.rows);
+      at += st.rows;
+      return `<tbody><tr class="pdf-rows-file"><th colspan="3">${esc(st.file)}</th></tr>${mine.map((row) => `<tr>
+        <td class="cell-sub cell-date">${dateHTML(row.date)}</td><td>${esc(row.description)}</td>
+        <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>`).join("")}</tbody>`;
+    }).join("");
+    return `<div class="pdf-statements">
+        <ul class="pdf-statement-list">${items}</ul>
+        ${tables ? `<details class="pdf-rows"><summary>Every transaction read, as on the statements</summary>
+          <div style="overflow-x:auto"><table class="tx-table">${tables}</table></div></details>` : ""}
+      </div>`;
+  }
+
   function renderReview(R) {
     const b = R.batch;
     const d = b.detection || null;
-    const nRows = R.groups.reduce((s, g) => s + g.rows.length, 0);
+    const nRows = R.groups.reduce((s, g) => s + g.rows.length, 0) + R.returns.length;
     const accounts = window.__IMPORT_ACCOUNTS__ || [];
     const defaultAcc = b.account_id || lastImportAccount();
     const dupRows = R.dups.map((row) => `<tr data-row-id="${esc(row.id)}">
         <td class="cell-sub cell-date">${dateHTML(row.date)}</td><td>${esc(row.description)}</td>
         <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td>
         <td><button class="btn btn-ghost btn-xs" type="button" data-force>Import anyway</button></td></tr>`).join("");
+    const tradeRows = R.trades.map((row) => `<tr>
+        <td class="cell-sub cell-date">${dateHTML(row.date)}</td>
+        <td>${esc(row.kind === "buy" ? "Bought" : "Sold")} ${esc(row.units || "")} ${esc(row.description)}</td>
+        <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>`).join("");
+    // A dividend into a savings account is linked to the investment that
+    // paid it: the match is filled in, and can be changed or cleared.
+    const returnRows = R.returns.map((row) => `<tr>
+        <td class="cell-sub cell-date">${dateHTML(row.date)}</td>
+        <td>${esc(row.description)} <span class="cell-sub">· ${esc(RETURN_KINDS[row.kind])}</span></td>
+        <td class="num tx-amount ${row.amount_minor >= 0 ? "pos" : "neg"}">${fmtMoneySigned(row.amount_minor, row.currency || "GBP")}</td></tr>
+        ${row.linkable ? `<tr class="review-investment-row"><td colspan="3"><input class="field review-investment" list="reviewInvestments"
+          data-investment-row="${esc(row.id)}" value="${esc(row.investment || "")}" placeholder="Investment" aria-label="Investment that paid it" autocomplete="off" /></td></tr>` : ""}`).join("");
+    const title = nRows || !R.trades.length ? `Import ${plural(nRows, "transaction")} into` : `Import ${plural(R.trades.length, "trade")} into`;
     openFlow(`
       <div class="panel import-review" id="importReview">
         <div class="import-review-head">
           <div class="review-into">
-            <h3 class="category-form-title">Import ${plural(nRows, "transaction")} into</h3>
+            <h3 class="category-form-title">${title}</h3>
             <input type="hidden" id="reviewAccount" value="${esc(defaultAcc)}" />
             <div class="account-pick" role="radiogroup" aria-label="Account to import into">
               ${accounts.map((a) => `<button type="button" class="account-pick-option" role="radio" data-account-id="${esc(a.id)}" aria-checked="${a.id === defaultAcc}">
@@ -4590,8 +5405,9 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
           </div>
           <p class="muted review-file">${esc(b.filename || "")}${b.schema_name ? ` · read as ${esc(b.schema_name)}` : ""}
-            ${d ? ' · <button class="link" type="button" id="reviewColumns">Change columns</button>' : ""}</p>
+            ${d && d.kind !== "pdf" ? ' · <button class="link" type="button" id="reviewColumns">Change columns</button>' : ""}</p>
         </div>
+        ${d && d.kind === "pdf" ? pdfStatementsHTML(d, R) : ""}
         <ol class="cat-pipeline">
           <li data-step="local"><span class="step-num">1</span><div><strong>Quick match</strong><span class="step-note"></span></div></li>
           <li data-step="ai"><span class="step-num">2</span><div><strong>AI</strong><span class="step-note">${R.aiAvailable ? "" : `Not set up · <a href="/settings">Settings</a>`}</span></div></li>
@@ -4603,6 +5419,19 @@ document.addEventListener("DOMContentLoaded", () => {
             <span><strong>${plural(R.dups.length, "duplicate")} already in this account, not imported</strong></span>
             <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
           <div style="overflow-x:auto"><table class="tx-table"><tbody>${dupRows}</tbody></table></div></details>` : ""}
+        ${R.returns.length ? `<details class="review-dups review-trades"${R.returns.some((r) => r.linkable) ? " open" : ""}>
+          <summary><svg class="icon"><use href="#i-savings"/></svg>
+            <span><strong>${returnsSummary(R.returns)}</strong>
+              <span class="review-dups-sub">Imported as returns on the account. They take no category.</span></span>
+            <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
+          <div style="overflow-x:auto"><table class="tx-table"><tbody>${returnRows}</tbody></table></div>
+          <datalist id="reviewInvestments">${R.investments.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist></details>` : ""}
+        ${R.trades.length ? `<details class="review-dups review-trades">
+          <summary><svg class="icon"><use href="#i-savings"/></svg>
+            <span><strong>${R.trades.length === 1 ? "1 buy or sell" : `${R.trades.length} buys and sells`}${nRows ? ", also imported" : ""}</strong>
+              <span class="review-dups-sub">Added to the account's holdings, if it's a savings account.</span></span>
+            <svg class="icon review-dups-chev"><use href="#i-chevron-down"/></svg></summary>
+          <div style="overflow-x:auto"><table class="tx-table"><tbody>${tradeRows}</tbody></table></div></details>` : ""}
         <div class="review-cols">
           <section class="review-col review-col-todo" aria-label="Needs your review">
             <header class="review-col-head"><h4>Needs your review</h4><span class="count" id="todoCount"></span>
@@ -4643,7 +5472,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // categories picked in this review start over; Cancel returns here.
     document.getElementById("reviewColumns")?.addEventListener("click", () => {
       if (R.running) return;
-      renderBatch(b, undefined, () => openReview(b.id, false));
+      renderBatch(b, () => openReview(b.id, false));
     });
     // Picking the account checks the rows for duplicates in it; the review
     // is redrawn only when that changes which rows are duplicates.
@@ -4667,6 +5496,28 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     R.el.root.addEventListener("change", (e) => {
+      const inv = e.target.closest("[data-investment-row]");
+      if (inv) {
+        // The batch's other dividends with the same description follow.
+        const row = R.returns.find((r) => r.id === inv.dataset.investmentRow);
+        const name = inv.value.trim();
+        const same = R.returns.filter((r) => r.linkable && row && r.description.toLowerCase() === row.description.toLowerCase());
+        const before = same.map((r) => r.investment || "");
+        same.forEach((r) => {
+          r.investment = name;
+          const el = R.el.root.querySelector(`[data-investment-row="${CSS.escape(r.id)}"]`);
+          if (el) el.value = name;
+        });
+        patchReview(R, { set_investment: { row_ids: [inv.dataset.investmentRow], name } }).catch((err) => {
+          same.forEach((r, i) => {
+            r.investment = before[i];
+            const el = R.el.root.querySelector(`[data-investment-row="${CSS.escape(r.id)}"]`);
+            if (el) el.value = before[i];
+          });
+          toast(`Couldn't save: ${err.message}`);
+        });
+        return;
+      }
       const sel = e.target.closest("[data-cat]");
       if (!sel) return;
       const g = R.byId.get(sel.closest(".review-group").dataset.group);
@@ -4785,10 +5636,11 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("doneEmpty").hidden = done.length > 0;
     document.getElementById("acceptAllSuggestions").hidden = R.running || !todo.some((g) => g.state === "review" && g.suggestion);
     const btn = document.getElementById("reviewConfirm");
-    const total = sum(R.groups);
-    btn.disabled = R.running || total === 0;
+    const total = sum(R.groups) + R.returns.length;
+    btn.disabled = R.running || total + R.trades.length === 0;
     const acc = (window.__IMPORT_ACCOUNTS__ || []).find((a) => a.id === document.getElementById("reviewAccount").value);
-    btn.textContent = R.running ? "Categorising…" : `Import ${plural(total, "transaction")}${acc ? ` into ${acc.name}` : ""}`;
+    const what = total || !R.trades.length ? plural(total, "transaction") : plural(R.trades.length, "trade");
+    btn.textContent = R.running ? "Categorising…" : `Import ${what}${acc ? ` into ${acc.name}` : ""}`;
     R.el?.root.querySelector(".account-pick")?.classList.toggle("busy", R.running);
   }
 
@@ -4919,8 +5771,12 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       // Back to the import page, ready for the next file.
       const acc = (window.__IMPORT_ACCOUNTS__ || []).find((a) => a.id === accountID);
-      const imported = R.groups.reduce((s, g) => s + g.rows.length, 0);
-      reloadWithToast(`Imported ${plural(imported, "transaction")}${acc ? ` into ${acc.name}` : ""}`);
+      const imported = R.groups.reduce((s, g) => s + g.rows.length, 0) + R.returns.length;
+      // Trades are kept only in a savings account.
+      const traded = acc && acc.type === "savings" ? R.trades.length : 0;
+      const what = !traded ? plural(imported, "transaction") : !imported ? plural(traded, "trade")
+        : `${plural(imported, "transaction")} and ${plural(traded, "trade")}`;
+      reloadWithToast(`Imported ${what}${acc ? ` into ${acc.name}` : ""}`);
     }).catch(() => { toast("Import failed: network error"); updateCounts(R); });
   }
 });
@@ -4935,9 +5791,47 @@ window.addEventListener("resize", () => {
   tickResizeTimer = setTimeout(() => { if (layoutTimelineTicks) layoutTimelineTicks(); }, 100);
 });
 
+// History: the Reconciled card and the statement checks under it, for the
+// timeline's date. Current and credit accounts should match their
+// statements to the penny. (Savings accounts are expected to differ, by
+// their returns: the Savings page shows those.)
+function renderRecon(rep) {
+  const label = document.getElementById("timelineReconLabel");
+  const hint = document.getElementById("timelineReconHint");
+  if (label && rep.label) {
+    label.textContent = rep.label;
+    label.classList.toggle("ok", rep.status === "verified");
+    label.classList.toggle("bad", rep.status === "diverged");
+    hint.textContent = rep.hint || "";
+    hint.classList.toggle("up", rep.status === "verified");
+  }
+  const host = document.getElementById("reconTables");
+  if (!host) return;
+  const cc = host.dataset.currency || "GBP";
+  const money = (v, c) => (v < 0 ? "\u2212" : "") + fmtMoneyMinor(v, c || cc); // a card's balance owed is negative
+  const name = (r) => `<td class="recon-name"><span class="account-dot" style="background:${esc(r.color || "var(--muted)")}"></span><span>${esc(r.name)}</span></td>`;
+  const day = (d) => `<span class="recon-sub">${esc(dayMonthYearJS(d))}</span>`;
+  const none = (cols, text) => `<td colspan="${cols}" class="recon-none">${text}</td>`;
+  const accounts = (rep.accounts || []).map((r) => `<tr>${name(r)}${!r.date ? none(3, `<button class="link" type="button" data-recon-record="${esc(r.id)}">Record a statement balance</button>`)
+    : r.start ? `<td class="num">${money(r.value_minor, r.currency)}${day(r.date)}</td>${none(2, "First balance: nothing before it to check against")}` : `
+      <td class="num">${money(r.value_minor, r.currency)}${day(r.date)}</td>
+      <td class="num recon-expected">${money(r.expected_minor, r.currency)}</td>
+      <td class="recon-status ${r.diff_minor ? "bad" : "ok"}">${r.diff_minor
+        ? `<svg class="icon"><use href="#i-alert"/></svg><span class="num">${money(Math.abs(r.diff_minor), r.currency)}</span> out`
+        : `<svg class="icon"><use href="#i-check"/></svg>Matches`}</td>`}</tr>`).join("");
+  host.innerHTML = `
+    ${accounts ? `<div class="panel recon-panel">
+      <table class="recon-table">
+        <thead><tr><th>Account</th><th class="num">Statement</th><th class="num recon-expected">Transactions say</th><th>Check</th></tr></thead>
+        <tbody>${accounts}</tbody>
+      </table></div>` : ""}`;
+}
+
 function initHistoryTimeline() {
   const slider = document.getElementById("timelineSlider");
   if (!slider) return;
+  const reconHost = document.getElementById("reconTables");
+  if (reconHost) { try { renderRecon(JSON.parse(reconHost.dataset.recon || "{}")); } catch (e) {} }
   let months = [];
   try { months = JSON.parse(slider.dataset.months || "[]"); } catch (e) { months = []; }
   if (!months.length) months = (window.__TIMELINE_MONTHS__ || []);
@@ -4971,15 +5865,7 @@ function initHistoryTimeline() {
       if (bal) bal.textContent = fmtMoneyMinor(b.total_minor, b.currency);
       const count = document.getElementById("timelineTxCount");
       if (count) count.textContent = b.tx_count;
-      const recon = b.reconciled || {};
-      const reconLabel = document.getElementById("timelineReconLabel");
-      const reconHint = document.getElementById("timelineReconHint");
-      if (reconLabel && recon.label) {
-        reconLabel.textContent = recon.label;
-        reconLabel.classList.toggle("ok", recon.status === "verified");
-        reconHint.textContent = recon.hint || "";
-        reconHint.classList.toggle("up", recon.status === "verified");
-      }
+      if (b.reconciled) renderRecon(b.reconciled);
       const wrap = document.getElementById("timelineAccounts");
       if (wrap) {
         wrap.innerHTML = (b.accounts || []).map((a) => `

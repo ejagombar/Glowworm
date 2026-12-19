@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,29 @@ type StructuredRequest struct {
 
 	System   string
 	Messages []ChatMessage
+
+	// Files go with the (last) user turn, for models that read documents:
+	// see SupportsPDF.
+	Files []File
+}
+
+// File is a document sent with a request, such as a PDF statement.
+type File struct {
+	Name string
+	MIME string
+	Data []byte
+}
+
+func (f File) base64() string { return base64.StdEncoding.EncodeToString(f.Data) }
+
+// lastUser is the index of the last user turn, the one files go with.
+func lastUser(turns []ChatMessage) int {
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].Role == "user" {
+			return i
+		}
+	}
+	return -1
 }
 
 type ChatMessage struct {
@@ -86,8 +110,16 @@ func turnsFor(req *StructuredRequest, feedback string) (string, []ChatMessage) {
 
 func capabilityPromptInstructions(capability string) string {
 	switch capability {
-	case "schema_detection":
-		return "Detect the statement's column mapping. Pick roles only from: date, description, amount, amount_in, amount_out, currency, balance, type_hint, memo, source, destination, original_amount, original_currency, ignore. Use original_amount/original_currency only for a second amount in the currency actually paid (e.g. \"Local amount\"). Say how money out is shown in \"amount\": {\"sign\": \"inverted\"} when a single amount column shows purchases as positive (common on credit cards), or {\"direction_column\": \"<column>\", \"out_values\": [\"DR\"]} when an always-positive amount has a separate debit/credit column; omit it for ordinary signed amounts. Provide date_format as a Go reference layout (e.g. 02/01/2006) that parses the sample dates, decimal_separator, negatives convention (signed|paren|dr_cr), has_header, delimiter for CSV, bank_hint, a short proposed_name, and a confidence between 0 and 1. Schema: {kind: csv|xlsx|ofx|qif|pdf, has_header: bool, delimiter: string, columns: [{source, role, date_format, decimal_separator}], amount: {sign, direction_column, out_values}, bank_hint, proposed_name, confidence}."
+	case "statement_extraction":
+		return `Read the bank, credit card, savings or investment account statement and list every transaction in it. The statement is the attached PDF or, when there's no attachment, statement_text: its text read out row by row as laid out on each page, so a transaction's date, details and amount may sit on neighbouring lines.
+- One entry per transaction actually on the statement, in the order shown. Leave out summary lines: opening and closing balances, totals, subtotals, brought/carried forward lines, minimum payment notices, interest rate tables, holdings and valuation tables, and pending or upcoming transactions.
+- date: when the transaction happened, as YYYY-MM-DD. If the statement shows only day and month, take the year from the statement period (a December line on a January statement is the earlier year).
+- description: the payee or transaction details as printed, on one line. Join a description split over lines; leave out card numbers, FX rate notes and repeated labels like "Purchase" or "Card payment". For a dividend or a trade, the investment's name.
+- amount: a decimal string from the account holder's side: money leaving the account (purchases, payments out, fees, interest charged, cash withdrawals, investments bought) is negative; money coming in (salary, refunds, payments into it, dividends, interest received, investments sold) is positive. On a credit card statement purchases and fees are negative and payments to the card and refunds are positive, whatever signs or CR/DR markers the statement uses.
+- original_amount and original_currency: only for a transaction made in another currency, the amount (positive, as a decimal string) and ISO currency code it was made in, e.g. "9.50" and "EUR"; otherwise "".
+- type: what the transaction is, for a savings, pension or investment account: "deposit" (money paid in: a top-up, contribution or transfer in), "withdrawal" (money taken out to another account), "dividend", "interest" (interest received), "fee" (charges, platform or management fees), "trade" (buying or selling an investment, a stock split or other corporate action, an FX conversion inside the account); otherwise "", as for every row of a bank or credit card statement.
+- statement: the institution, the statement's ISO currency, its period as YYYY-MM-DD, and its opening and closing balances from the same side as the amounts (for a credit card an amount owed is negative, so £104.05 owed is "-104.05"; for an investment account, its cash balance). Use null for a balance the statement doesn't show.
+Schema: {statement: {institution, currency, period_start, period_end, opening_balance, closing_balance}, transactions: [[date, description, amount, original_amount, original_currency, type]]}. Each transaction is an array in that order.`
 	case "categorisation":
 		return `Categorise bank-statement transactions for one person. For each one, first work out who was paid and what for, as the person reading their own statement would, then pick the best of allowed_categories (use the names exactly).
 Working out the payee:

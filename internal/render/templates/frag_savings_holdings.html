@@ -1,0 +1,41 @@
+{{/* A savings account's holdings (server/savings_holdings.go), each
+     opening its own page, with the form to record a holding. The Savings card shows it,
+     and the page swaps in a fresh copy from /api/v1/savings/status after a
+     change. Wired up by the holdings handlers in app.js. */}}
+{{define "savings-holdings"}}
+{{if .Rows}}
+<ul class="holdings-list">{{range .Rows}}
+  <li><a class="holding-row" href="/savings/{{$.AccountID}}/holdings/{{.InstrumentID}}" data-instrument-id="{{.InstrumentID}}">
+    <span class="holding-row-line"><span class="holding-name">{{.Name}}</span><span class="num holding-value">{{.Value}}</span></span>
+    <span class="holding-row-line"><span class="holding-detail muted">{{.Detail}}</span>{{with .Gain}}<span class="num holding-gain {{.Class}}" title="{{.Title}}">{{.Text}}</span>{{end}}</span>
+  </a></li>{{end}}
+  {{if .Total}}<li class="holdings-total"><span class="holding-row-line"><span>Total</span><span class="num holding-value">{{.Total}}</span></span>{{with .TotalGain}}<span class="holding-row-line"><span></span><span class="num holding-gain {{.Class}}">{{.Text}}</span></span>{{end}}</li>{{end}}
+</ul>
+{{end}}
+{{if not .Rows}}<p class="muted holdings-empty">No investments recorded. Import a statement with buys and sells, or record what you hold.</p>{{end}}
+<div class="holding-actions">
+  <details class="holding-form-wrap">
+    <summary>Record a holding</summary>
+    <form class="holding-form" data-holding-form="record">
+      <label class="holding-field"><span>Investment</span>
+        <input class="field" name="investment" list="holdingNames-{{.AccountID}}" autocomplete="off" required placeholder="e.g. Global Index Fund" /></label>
+      <datalist id="holdingNames-{{.AccountID}}">{{range .Known}}<option value="{{.}}"></option>{{end}}</datalist>
+      <div class="holding-form-row">
+        <label class="holding-field"><span>ISIN <span class="muted">optional</span></span><input class="field" name="isin" autocomplete="off" /></label>
+        <label class="holding-field"><span>Ticker <span class="muted">optional</span></span><input class="field" name="ticker" autocomplete="off" /></label>
+      </div>
+      <div class="holding-form-row">
+        <label class="holding-field"><span>Units held</span><input class="field" name="quantity" inputmode="decimal" autocomplete="off" required placeholder="12.5" /></label>
+        <label class="holding-field"><span>On</span><input class="field" name="date" type="date" /></label>
+      </div>
+      <div class="holding-form-row">
+        <label class="holding-field"><span>Worth <span class="muted">optional</span></span>
+          <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="value" data-money inputmode="decimal" autocomplete="off" /></span></label>
+        <label class="holding-field"><span>Cost in all <span class="muted">optional</span></span>
+          <span class="field-unit"><span class="field-unit-symbol">{{.Symbol}}</span><input class="field" name="cost" data-money inputmode="decimal" autocomplete="off" /></span></label>
+      </div>
+      <button class="btn btn-primary" type="submit">Record holding</button>
+    </form>
+  </details>
+</div>
+{{end}}

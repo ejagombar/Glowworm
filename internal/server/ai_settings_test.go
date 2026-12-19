@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/ejagombar/Glowworm/internal/ai"
 	"github.com/ejagombar/Glowworm/internal/store/repos"
 )
 
@@ -81,5 +82,38 @@ func TestAISetupForRole(t *testing.T) {
 	}
 	if v := s.pickerValue(modelRoleCategorisation); v != "google:gemini-y" {
 		t.Errorf("picker value = %q", v)
+	}
+}
+
+// PDF imports use the model chosen for them, else the categorisation model,
+// whatever the provider: one that reads PDFs is sent the file, any other
+// (a local model, say) the PDF's text.
+func TestDocsClient(t *testing.T) {
+	keys := map[string]*repos.AIProviderKey{
+		"ollama": {Provider: "ollama"}, "anthropic": {Provider: "anthropic"},
+		"google": {Provider: "google"}, "custom": {Provider: "custom", BaseURL: "http://localhost:1234/v1"},
+	}
+	cases := []struct {
+		name     string
+		models   map[string]string
+		want     string // the model used
+		readsPDF bool
+	}{
+		{"local categorisation model", map[string]string{"categorisation": "llama3.1", "categorisation_provider": "ollama"}, "llama3.1", false},
+		{"chosen Claude", map[string]string{"categorisation": "llama3.1", "categorisation_provider": "ollama",
+			"documents": "claude-haiku-4-5", "documents_provider": "anthropic"}, "claude-haiku-4-5", true},
+		{"Gemini on its default", map[string]string{"categorisation_provider": "google"}, "", true},
+		{"custom endpoint", map[string]string{"documents": "qwen3", "documents_provider": "custom"}, "qwen3", false},
+	}
+	for _, c := range cases {
+		s := &aiSetup{keys: keys, models: c.models}
+		p, readsPDF, err := s.docsClient(nil)
+		if err != nil || p == nil {
+			t.Errorf("%s: %v %v", c.name, p, err)
+			continue
+		}
+		if m := ai.EffectiveModel(p); m != c.want || readsPDF != c.readsPDF {
+			t.Errorf("%s: model %q readsPDF %v, want %q %v", c.name, m, readsPDF, c.want, c.readsPDF)
+		}
 	}
 }

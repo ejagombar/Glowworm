@@ -24,19 +24,23 @@ func DedupeHash(accountID, date string, amountMinor int64, description string) s
 const txCols = `t.id, t.account_id, t.date, t.description, t.merchant, t.amount_minor, t.currency, t.type,
 	t.category_id, t.category_source, t.category_confidence, t.source_text, t.destination_text,
 	t.recurring_key, t.transfer_id, t.import_batch_id, t.created_at, t.updated_at, t.deleted_at,
-	t.original_amount_minor, COALESCE(t.original_currency, '')`
+	t.original_amount_minor, COALESCE(t.original_currency, ''), t.kind, t.instrument_id`
 
 func scanTx(sc Scanner) (*core.Transaction, error) {
 	var t core.Transaction
 	var merchant, catID, recKey, transferID, batchID, deletedAt sql.NullString
 	var conf sql.NullFloat64
 	var origAmount sql.NullInt64
+	var instID sql.NullString
 	err := sc.Scan(&t.ID, &t.AccountID, &t.Date, &t.Description, &merchant, &t.AmountMinor, &t.Currency, &t.Type,
 		&catID, &t.CategorySource, &conf, &t.SourceText, &t.DestinationText,
 		&recKey, &transferID, &batchID, &t.CreatedAt, &t.UpdatedAt, &deletedAt,
-		&origAmount, &t.OriginalCurrency)
+		&origAmount, &t.OriginalCurrency, &t.Kind, &instID)
 	if err != nil {
 		return nil, err
+	}
+	if instID.Valid {
+		t.InstrumentID = &instID.String
 	}
 	if origAmount.Valid {
 		n := origAmount.Int64
@@ -83,6 +87,9 @@ type ListFilter struct {
 	Sort        string
 	Limit       int
 	NeedsReview bool
+	// NoReturns leaves out dividends, interest and fees (TypeReturn),
+	// which the savings account's page lists instead.
+	NoReturns bool
 }
 
 func (f ListFilter) where() (string, []any) {
@@ -96,10 +103,15 @@ func (f ListFilter) where() (string, []any) {
 		w += ` AND t.category_id = ?`
 		args = append(args, f.CategoryID)
 	}
+	if f.NoReturns {
+		w += ` AND t.type <> '` + core.TypeReturn + `'`
+	}
 	switch f.Type {
 	case "recurring":
 		w += ` AND t.recurring_key IS NOT NULL`
-	case core.TypeExpense, core.TypeIncome, core.TypeTransfer:
+	case UnlinkedTransfers:
+		w += ` AND t.type = 'transfer' AND t.transfer_id IS NULL`
+	case core.TypeExpense, core.TypeIncome, core.TypeTransfer, core.TypeReturn:
 		w += ` AND t.type = ?`
 		args = append(args, f.Type)
 	}
@@ -316,12 +328,12 @@ func (r *Transactions) Create(tx *sql.Tx, t *core.Transaction) error {
 	_, err := exec(r.DB, tx, `INSERT INTO transactions
 		(id, account_id, date, description, merchant, amount_minor, currency, type, category_id,
 		 category_source, category_confidence, source_text, destination_text, recurring_key, transfer_id,
-		 import_batch_id, dedupe_hash, created_at, updated_at, original_amount_minor, original_currency)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 import_batch_id, dedupe_hash, created_at, updated_at, original_amount_minor, original_currency, kind, instrument_id)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.AccountID, t.Date, t.Description, nullStr(t.Merchant), t.AmountMinor, t.Currency, t.Type,
 		nullStr(t.CategoryID), t.CategorySource, nullFloat(t.CategoryConfidence), t.SourceText, t.DestinationText,
 		nullStr(t.RecurringKey), nullStr(t.TransferID), nullStr(t.ImportBatchID), t.DedupeHash, t.CreatedAt, t.UpdatedAt,
-		t.OriginalAmountMinor, nullIfEmptyStr(t.OriginalCurrency))
+		t.OriginalAmountMinor, nullIfEmptyStr(t.OriginalCurrency), t.Kind, nullStr(t.InstrumentID))
 	return err
 }
 
@@ -422,7 +434,7 @@ func (r *Transactions) transferByID(id string, liveOnly bool) (*core.Transfer, e
 
 func (r *Transactions) UnlinkedCandidates(accountID string, from, to string) ([]*core.Transaction, error) {
 	q := `SELECT ` + txCols + ` FROM transactions t
-		WHERE t.deleted_at IS NULL AND t.transfer_id IS NULL
+		WHERE t.deleted_at IS NULL AND t.transfer_id IS NULL AND t.type <> 'return'
 		AND t.account_id != ? AND t.date BETWEEN ? AND ?
 		ORDER BY t.date DESC LIMIT 2000`
 	rows, err := r.query(q, accountID, from, to)
@@ -436,12 +448,24 @@ func (r *Transactions) UnlinkedCandidates(accountID string, from, to string) ([]
 // transfer before the other account was imported), so they can be paired.
 func (r *Transactions) UnlinkedTxs() ([]*core.Transaction, error) {
 	rows, err := r.query(`SELECT ` + txCols + ` FROM transactions t
-		WHERE t.deleted_at IS NULL AND t.transfer_id IS NULL
+		WHERE t.deleted_at IS NULL AND t.transfer_id IS NULL AND t.type <> 'return'
 		ORDER BY t.date DESC LIMIT 5000`)
 	if err != nil {
 		return nil, err
 	}
 	return r.enrich(rows)
+}
+
+// UnlinkedTransfers is ListFilter.Type for transfers with no other side
+// linked: marked Internal transfer, its pair not found or not imported.
+const UnlinkedTransfers = "unlinked"
+
+// CountUnlinkedTransfers counts those in from..to, in one account or all.
+func (r *Transactions) CountUnlinkedTransfers(accountID, from, to string) (int, error) {
+	w, args := ListFilter{AccountID: accountID, Type: UnlinkedTransfers, From: from, To: to}.where()
+	var n int
+	err := r.DB.QueryRow(`SELECT COUNT(*) FROM transactions t`+w, args...).Scan(&n)
+	return n, err
 }
 
 func (r *Transactions) CountByAccount(from, to string) (map[string]int, error) {
@@ -523,6 +547,10 @@ func (r *Transactions) RecurringSeries(key string) ([]*core.Transaction, error) 
 }
 
 type DisplayRow struct {
+	// Checked says the row was looked for a match (the unlinked transfers
+	// view), and Match is the likely other side of its transfer, if any.
+	Checked     bool                `json:"-"`
+	Match       *core.Transaction   `json:"-"`
 	Kind        string              `json:"kind"`
 	Tx          *core.Transaction   `json:"-"`
 	Members     []*core.Transaction `json:"-"`
@@ -635,6 +663,9 @@ func (r *Transactions) resolveNames(txs []*core.Transaction) {
 			if t.DestinationName == "" {
 				t.DestinationName = firstNonEmpty(t.DestinationText, accName)
 			}
+		case core.TypeReturn:
+			// Paid by (or to) the investment or the provider, within the account.
+			t.SourceName, t.DestinationName = accName, accName
 		case core.TypeIncome:
 			t.SourceName = firstNonEmpty(t.SourceText, deref(t.Merchant), t.Description)
 			t.DestinationName = accName

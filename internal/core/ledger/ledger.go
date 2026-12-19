@@ -40,6 +40,8 @@ type Book struct {
 	ReminderDays int
 	Accounts     []*Account
 	byID         map[string]*Account
+	instruments  map[string]*Instrument
+	prices       map[string][]pricePoint // by instrument, oldest first
 }
 
 // Account is one account and its history.
@@ -53,30 +55,50 @@ type Account struct {
 	firstFlow, lastFlow   string
 	firstValue, lastValue string
 
-	days []Day // computed once, on first use
-	done bool
+	days       []Day    // computed once, on first use
+	spreads    []spread // a savings account's growth, spread over its days
+	spreadDays map[string]bool
+	done       bool
+
+	events    map[string][]holdingEvent // by instrument, oldest first
+	dividends map[string][]dividend     // by instrument
 }
 
 // Flows is what an account's transactions did over a span, each figure as
 // the account sees it: deposits and withdrawals are transfers in and out
-// (both positive); income and spend are net of refunds.
+// (both positive); income and spend are net of refunds. Dividends,
+// Interest and Fees are returns (core.TypeReturn), apart from income and
+// spend.
 type Flows struct {
 	Deposits, Withdrawals, Income, Spend int64
+	Dividends, Interest, Fees            int64
 }
 
 // Net is the flows' effect on the balance.
-func (f Flows) Net() int64 { return f.Deposits - f.Withdrawals + f.Income - f.Spend }
+func (f Flows) Net() int64 { return f.Deposits - f.Withdrawals + f.Income - f.Spend + f.Earned() }
 
-func (f *Flows) add(o Flows) {
+// Add adds o's figures to f's.
+func (f *Flows) Add(o Flows) {
 	f.Deposits += o.Deposits
 	f.Withdrawals += o.Withdrawals
 	f.Income += o.Income
 	f.Spend += o.Spend
+	f.Dividends += o.Dividends
+	f.Interest += o.Interest
+	f.Fees += o.Fees
 }
+
+// Earned is what an account made over the span from its returns:
+// dividends and interest, less fees. With the growth its recorded
+// balances show, it's a savings account's returns; its income and
+// spending is money moved in and out, like deposits and withdrawals.
+func (f Flows) Earned() int64 { return f.Dividends + f.Interest - f.Fees }
 
 // Day is a day on which something happened to an account: the balance
 // before and after, and why. Growth is what a recorded balance added over
-// what the transactions say (interest, returns).
+// what the transactions say (interest, returns), all on the day it's
+// recorded; Periods, Between and BalanceOn spread a savings account's
+// evenly over the days since the balance before (see spread).
 type Day struct {
 	Date             string
 	Opening, Closing int64
@@ -85,7 +107,9 @@ type Day struct {
 }
 
 // Period is an account over one period of a grain. Closing = Opening +
-// Flows.Net() + Growth.
+// Flows.Net() + Growth. A savings account's growth is spread evenly over
+// the days between its recorded balances, so a period between two has its
+// share; dividends, interest and fees count on the day they're paid.
 type Period struct {
 	Grain, Label, Start, End string
 	Opening, Closing         int64
@@ -106,6 +130,9 @@ func Load(ctx context.Context, q Querier, today string) (*Book, error) {
 		return nil, err
 	}
 	if err := b.loadSettings(ctx, q); err != nil {
+		return nil, err
+	}
+	if err := b.loadHoldings(ctx, q); err != nil {
 		return nil, err
 	}
 	// Worked out now, so the book is read-only from here and can be shared.
@@ -156,7 +183,10 @@ func (b *Book) loadFlows(ctx context.Context, q Querier) error {
 		COALESCE(SUM(CASE WHEN type = 'transfer' AND amount_minor > 0 THEN amount_minor END), 0),
 		COALESCE(SUM(CASE WHEN type = 'transfer' AND amount_minor < 0 THEN -amount_minor END), 0),
 		COALESCE(SUM(CASE WHEN type = 'income' THEN amount_minor END), 0),
-		COALESCE(SUM(CASE WHEN type NOT IN ('transfer', 'income') THEN -amount_minor END), 0)
+		COALESCE(SUM(CASE WHEN type NOT IN ('transfer', 'income', 'return') THEN -amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type = 'return' AND kind = 'dividend' THEN amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type = 'return' AND kind NOT IN ('dividend', 'fee') THEN amount_minor END), 0),
+		COALESCE(SUM(CASE WHEN type = 'return' AND kind = 'fee' THEN -amount_minor END), 0)
 		FROM transactions WHERE deleted_at IS NULL GROUP BY account_id, date`)
 	if err != nil {
 		return err
@@ -165,7 +195,8 @@ func (b *Book) loadFlows(ctx context.Context, q Querier) error {
 	for rows.Next() {
 		var id, date string
 		var f Flows
-		if err := rows.Scan(&id, &date, &f.Deposits, &f.Withdrawals, &f.Income, &f.Spend); err != nil {
+		if err := rows.Scan(&id, &date, &f.Deposits, &f.Withdrawals, &f.Income, &f.Spend,
+			&f.Dividends, &f.Interest, &f.Fees); err != nil {
 			return err
 		}
 		a := b.byID[id]
@@ -275,6 +306,11 @@ func (a *Account) Days() []Day {
 		bal := opening
 		seenValue := false
 		var rebase int64
+		since := ""
+		if validDay(a.OpeningDate) {
+			since = a.OpeningDate
+		}
+		a.spreads, a.spreadDays = nil, map[string]bool{}
 		for _, d := range order {
 			day := Day{Date: d, Opening: bal}
 			if seenValue || a.OpeningDate == "" || d > a.OpeningDate {
@@ -287,9 +323,15 @@ func (a *Account) Days() []Day {
 					rebase = drift
 				} else {
 					day.Growth = drift
+					if drift != 0 && a.Type == "savings" && since != "" && since < d {
+						a.spreads = append(a.spreads, spread{after: since, to: d, afterDay: dayNumber(since),
+							days: daysBetween(since, d), amount: drift})
+						a.spreadDays[d] = true
+					}
 				}
 				closing = v
 				seenValue = true
+				since = d
 			}
 			day.Closing = closing
 			bal = closing
@@ -307,14 +349,183 @@ func (a *Account) Days() []Day {
 	return days
 }
 
+// Check is a recorded balance set against what the transactions say the
+// account held that day. Diff is the difference: for a savings account its
+// returns (interest, growth, money from outside) since the balance before;
+// for any other account a divergence to find. Since is the recorded or
+// opening balance it's measured from. A Start is the first value with no
+// opening balance before it: it says what the account began with, so
+// there's nothing to check it against. Flows are the transactions counted
+// since then, up to and including the day.
+type Check struct {
+	Date        string
+	Value, Diff int64
+	Since       string
+	Start       bool
+	Flows       Flows
+}
+
+// Expected is what the transactions say the account held that day.
+func (c Check) Expected() int64 { return c.Value - c.Diff }
+
+// Returns is what a savings account made since the balance before:
+// dividends and interest less fees, and the growth the balance shows.
+func (c Check) Returns() int64 { return c.Flows.Earned() + c.Diff }
+
+// Checks are the account's recorded balances, oldest first, one a day (the
+// latest recorded that day), each set against its transactions.
+func (a *Account) Checks() []Check {
+	var out []Check
+	since := ""
+	if validDay(a.OpeningDate) {
+		since = a.OpeningDate
+	}
+	var flows Flows
+	for _, d := range a.Days() {
+		flows.Add(d.Flows)
+		v, ok := a.values[d.Date]
+		if !ok {
+			continue
+		}
+		c := Check{Date: d.Date, Value: v}
+		if len(out) == 0 && (a.OpeningDate == "" || a.OpeningDate > d.Date) {
+			c.Start = true
+		} else {
+			c.Diff, c.Since, c.Flows = d.Growth, since, flows
+		}
+		out = append(out, c)
+		since = d.Date
+		flows = Flows{}
+	}
+	return out
+}
+
+// FlowsAfter are the account's counted transactions after date ("" for
+// all of them).
+func (a *Account) FlowsAfter(date string) Flows {
+	var f Flows
+	for _, d := range a.Days() {
+		if d.Date > date {
+			f.Add(d.Flows)
+		}
+	}
+	return f
+}
+
+// Between sums the account's counted transactions and the growth its
+// recorded balances show on the days from..to ("" for an open end), as
+// Periods counts them.
+func (a *Account) Between(from, to string) (f Flows, growth int64) {
+	for _, d := range a.Days() {
+		if (from == "" || d.Date >= from) && (to == "" || d.Date <= to) {
+			f.Add(d.Flows)
+			growth += a.lump(d)
+		}
+	}
+	return f, growth + a.spreadIn(from, to)
+}
+
+// spread is growth a recorded balance showed, over the days after the
+// balance before it, up to and including its own. An account's spreads
+// are in order and don't overlap.
+type spread struct {
+	after, to      string
+	afterDay, days int // afterDay as dayNumber has it
+	amount         int64
+}
+
+// through is how much of s had accrued by the end of date (day being its
+// dayNumber): none before it starts, all of it from its last day, else a
+// share by days, rounded.
+func (s spread) through(date string, day int) int64 {
+	switch {
+	case date <= s.after:
+		return 0
+	case date >= s.to || s.days <= 0:
+		return s.amount
+	}
+	return int64(math.Round(float64(s.amount) * float64(day-s.afterDay) / float64(s.days)))
+}
+
+// lump is the growth d counts on its own day: all of it, unless it's
+// spread.
+func (a *Account) lump(d Day) int64 {
+	if a.spreadDays[d.Date] {
+		return 0
+	}
+	return d.Growth
+}
+
+// pending is the spread growth accrued by the end of date that the
+// balance its spread ends on, still to come, hasn't yet counted.
+func (a *Account) pending(date string) int64 {
+	i := sort.Search(len(a.spreads), func(i int) bool { return a.spreads[i].to > date })
+	if i == len(a.spreads) || a.spreads[i].after >= date {
+		return 0
+	}
+	return a.spreads[i].through(date, dayNumber(date))
+}
+
+// spreadIn is the spread growth that accrued on the days from..to (""
+// for an open end).
+func (a *Account) spreadIn(from, to string) int64 {
+	if len(a.spreads) == 0 {
+		return 0
+	}
+	i := 0
+	before, beforeDay := "", 0
+	if from != "" {
+		i = sort.Search(len(a.spreads), func(i int) bool { return a.spreads[i].to >= from })
+		before = prevDay(from)
+		beforeDay = dayNumber(before)
+	}
+	toDay := 0
+	if to != "" {
+		toDay = dayNumber(to)
+	}
+	var n int64
+	for ; i < len(a.spreads) && (to == "" || a.spreads[i].after < to); i++ {
+		s := a.spreads[i]
+		hi := s.amount
+		if to != "" {
+			hi = s.through(to, toDay)
+		}
+		if before != "" {
+			hi -= s.through(before, beforeDay)
+		}
+		n += hi
+	}
+	return n
+}
+
+// dayNumber is d as a count of days, for differences; 0 if it isn't a
+// date.
+func dayNumber(d string) int {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return 0
+	}
+	return int(t.Unix() / 86400)
+}
+
+// CheckOn is the latest check on or before date.
+func (a *Account) CheckOn(date string) (Check, bool) {
+	cs := a.Checks()
+	i := sort.Search(len(cs), func(i int) bool { return cs[i].Date > date })
+	if i == 0 {
+		return Check{}, false
+	}
+	return cs[i-1], true
+}
+
 // BalanceOn is the account's balance at the end of date.
 func (a *Account) BalanceOn(date string) int64 {
 	days := a.Days()
 	i := sort.Search(len(days), func(i int) bool { return days[i].Date > date })
 	if i == 0 {
-		return a.Opening
+		return a.Opening + a.pending(date)
 	}
-	return days[i-1].Closing
+	return days[i-1].Closing + a.pending(date)
 }
 
 // End is the last day a series of the account runs to: today, or its last
@@ -356,15 +567,16 @@ func (a *Account) Periods(grain, from, to, today string) []Period {
 		}
 	}
 	for pStart <= end {
-		p := Period{Grain: grain, Label: label, Start: pStart, End: pEnd, Opening: bal}
+		p := Period{Grain: grain, Label: label, Start: pStart, End: pEnd, Opening: bal + a.pending(prevDay(pStart))}
 		for di < len(days) && days[di].Date <= pEnd {
 			d := days[di]
-			p.Flows.add(d.Flows)
-			p.Growth += d.Growth
+			p.Flows.Add(d.Flows)
+			p.Growth += a.lump(d)
 			bal = d.Closing
 			di++
 		}
-		p.Closing = bal
+		p.Growth += a.spreadIn(pStart, pEnd)
+		p.Closing = bal + a.pending(pEnd)
 		if (from == "" || p.End >= from) && (to == "" || p.Start <= to) {
 			out = append(out, p)
 		}
@@ -399,6 +611,14 @@ func PeriodOf(d, grain string) (label, start, end string) {
 		return t.Format("2006"), t.Format("2006") + "-01-01", t.Format("2006") + "-12-31"
 	}
 	return d, d, d
+}
+
+func prevDay(d string) string {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return ""
+	}
+	return t.AddDate(0, 0, -1).Format("2006-01-02")
 }
 
 func nextDay(d string) string {

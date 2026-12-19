@@ -104,7 +104,9 @@ func stagedByDesc(t *testing.T, s *Service, batchID string) map[string][]stagedS
 	return out
 }
 
-func TestAIDetectIsOnlyAProposal(t *testing.T) {
+// A CSV with no saved format stops for its columns to be checked, and the
+// mapping chosen there is what stages the rows.
+func TestMappingWaitsForTheUser(t *testing.T) {
 	s := newTestService(t)
 	seedImportFixtures(t, s)
 	acc := "acc-main"
@@ -112,21 +114,8 @@ func TestAIDetectIsOnlyAProposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Status != "awaiting_schema" {
-		t.Fatalf("status after upload = %q, want awaiting_schema", b.Status)
-	}
-	b, err = s.AIDetect(b.ID, []byte(statementCSV), "statement.csv")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if b.Status != "awaiting_schema" || b.Rows != 0 {
-		t.Fatalf("AI detection must wait for review: status=%q rows=%d", b.Status, b.Rows)
-	}
-	if b.Detection == nil || !b.Detection.AIProposed || b.Detection.ProposedName != "Mock CSV" {
-		t.Fatalf("detection should carry the AI proposal for review: %+v", b.Detection)
-	}
-	if cols := b.Detection.Columns; len(cols) != 4 || cols[2].Source != "Payee" || cols[2].Role != importer.RoleIgnore {
-		t.Fatalf("every file column should be offered for review: %+v", cols)
+		t.Fatalf("after upload: status=%q rows=%d, want awaiting_schema and none staged", b.Status, b.Rows)
 	}
 	b, err = s.ApplySchemaPublic(b.ID, userMapping(), []byte(statementCSV))
 	if err != nil {
@@ -135,8 +124,8 @@ func TestAIDetectIsOnlyAProposal(t *testing.T) {
 	if b.Status != "awaiting_review" || b.Rows != 7 {
 		t.Fatalf("after accept: status=%q rows=%d", b.Status, b.Rows)
 	}
-	if b.Detection.AIProposed || len(b.Detection.Columns) != 4 {
-		t.Fatalf("detection should now describe the applied mapping: %+v", b.Detection)
+	if len(b.Detection.Columns) != 4 {
+		t.Fatalf("detection should describe the applied mapping: %+v", b.Detection)
 	}
 }
 

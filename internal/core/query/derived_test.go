@@ -62,9 +62,10 @@ func TestAccountPeriodsMonthly(t *testing.T) {
 		"Current 2024-01 50000 250000 0 0 200000 0 0",
 		"Current 2024-02 250000 227000 0 20000 0 3000 0",
 		"Current 2024-03 227000 227000 0 0 0 0 0",
-		"ISA 2024-01 100000 100000 0 0 0 0 0",
-		"ISA 2024-02 100000 120000 20000 0 0 0 0",
-		"ISA 2024-03 120000 121000 0 0 0 0 1000",
+		// The 1000 growth v3 shows is spread over the 51 days since v1.
+		"ISA 2024-01 100000 100412 0 0 0 0 412",
+		"ISA 2024-02 100412 120980 20000 0 0 0 568",
+		"ISA 2024-03 120980 121000 0 0 0 0 20",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -72,7 +73,8 @@ func TestAccountPeriodsMonthly(t *testing.T) {
 }
 
 // Every day's closing balance is what balances.Account says, and the rows
-// add up.
+// add up; between a savings account's recorded balances, its growth is
+// spread over the days, so it's ahead of the transactions alone.
 func TestAccountPeriodsMatchBalances(t *testing.T) {
 	svc := seedPeriodsData(t)
 	res, err := svc.runQuery(`SELECT account_id, period, closing_minor,
@@ -95,7 +97,11 @@ func TestAccountPeriodsMatchBalances(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if int64(closing) != want {
+		if spreading := id == "sav" && day > "2024-01-10" && day < "2024-03-01"; spreading {
+			if int64(closing) <= want {
+				t.Errorf("%s %s: closing %v, no growth over %d", id, day, closing, want)
+			}
+		} else if int64(closing) != want {
 			t.Errorf("%s %s: closing %v, balances says %d", id, day, closing, want)
 		}
 	}
@@ -243,5 +249,48 @@ func TestDerivedTablesSeeChanges(t *testing.T) {
 		if got := balance(); got != s.want {
 			t.Errorf("after %.40s…: %s, want %s", s.sql, got, s.want)
 		}
+	}
+}
+
+func TestHoldingsTable(t *testing.T) {
+	svc := seedPeriodsData(t)
+	ts := "2024-01-01T00:00:00Z"
+	for _, q := range []string{
+		`INSERT INTO instruments (id, name, isin, ticker, created_at, updated_at) VALUES ('i1','Fund','GB0000000001','FND','` + ts + `','` + ts + `')`,
+		`INSERT INTO holding_events (id, account_id, instrument_id, date, type, quantity, amount_minor, price, source, created_at, updated_at)
+			VALUES ('h1','sav','i1','2024-02-06','buy',250000000,-10000,'40','import','` + ts + `','` + ts + `')`,
+		`INSERT INTO instrument_prices (id, instrument_id, date, price, currency, source, created_at)
+			VALUES ('p1','i1','2024-03-01','44.5','GBP','manual','` + ts + `')`,
+		// One dividend a year and a day before today (2024-03-15), one inside the year.
+		`INSERT INTO transactions (id, account_id, date, description, amount_minor, currency, type, kind, instrument_id, dedupe_hash, created_at, updated_at) VALUES
+			('d1','sav','2023-03-15','Fund',111,'GBP','return','dividend','i1','hd1','` + ts + `','` + ts + `'),
+			('d2','sav','2024-03-10','Fund',250,'GBP','return','dividend','i1','hd2','` + ts + `','` + ts + `')`,
+	} {
+		if _, err := svc.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := svc.runQuery(`SELECT account, instrument, ticker, quantity, cost_minor, value_minor, price, price_date, gain_minor
+		FROM holdings WHERE account_id = 'sav'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rows) != 1 {
+		t.Fatalf("rows = %v", res.Rows)
+	}
+	if got, want := strings.Join(cellsText(res.Rows[0]), " "), "ISA Fund FND 2.5 10000 11125 44.5 2024-03-01 1125"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	res, err = svc.runQuery(`SELECT dividends_minor, dividends_12m_minor FROM holdings`)
+	if err != nil || len(res.Rows) != 1 || strings.Join(cellsText(res.Rows[0]), " ") != "361 250" {
+		t.Errorf("dividends: %v %v", res.Rows, err)
+	}
+	// Bought for 100.00, a 2.50 dividend back before the end, worth 111.25:
+	// a little over the simple 13.75%.
+	perf := `SELECT instrument, start_date, opening_minor, paid_in_minor, dividends_minor, closing_minor, returns_minor,
+		round(rate, 4) FROM holding_performance WHERE start_date >= :from AND end_date <= :to`
+	res, err = runReadonlyQuery(svc.DB, svc.today(), perf, svc.queryArgs(perf, nil)...)
+	if err != nil || len(res.Rows) != 1 || strings.Join(cellsText(res.Rows[0]), " ") != "Fund 2024-02-06 0 10000 250 11125 1375 0.1399" {
+		t.Errorf("holding performance: %v %v", res.Rows, err)
 	}
 }

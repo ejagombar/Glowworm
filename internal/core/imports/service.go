@@ -12,11 +12,13 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/ejagombar/Glowworm/internal/ai"
 	"github.com/ejagombar/Glowworm/internal/core"
 	"github.com/ejagombar/Glowworm/internal/core/audit"
 	"github.com/ejagombar/Glowworm/internal/core/categoriser"
+	"github.com/ejagombar/Glowworm/internal/core/holdings"
 	"github.com/ejagombar/Glowworm/internal/fx"
 	"github.com/ejagombar/Glowworm/internal/importer"
 	"github.com/ejagombar/Glowworm/internal/store"
@@ -31,10 +33,15 @@ type Service struct {
 	Audit       *audit.Writer
 	Cat         *categoriser.Service
 	Provider    ai.Provider
+	DocProvider ai.Provider // reads PDF statements; nil when no model is set up
+	DocReadsPDF bool        // DocProvider is sent the PDF itself; otherwise its text
 	DisplayCC   string
 	FX          fx.Source // daily rates for foreign-currency rows; nil = manual rates only
 	AfterCommit func(batchID string)
 	Log         *slog.Logger
+
+	pdfMu      sync.Mutex
+	pdfRunning map[string]chan struct{} // PDF imports being read, closed when done
 }
 
 type ValidationError struct{ Message string }
@@ -65,13 +72,105 @@ type Detection struct {
 	Confidence    float64              `json:"confidence"`
 	MatchedSchema string               `json:"matched_schema,omitempty"`
 	Sample        [][]string           `json:"sample,omitempty"`
-	AIProposed    bool                 `json:"ai_proposed,omitempty"`
 	Amount        importer.AmountSpec  `json:"amount,omitempty"`
 	FXRates       map[string]float64   `json:"fx_rates,omitempty"`
+	// A PDF import: the PDFs' names, how reading each went, and the rows
+	// read from them (a header row first), which stand in for the file.
+	Files      []string       `json:"files,omitempty"`
+	Statements []PDFStatement `json:"statements,omitempty"`
+	Extracted  [][]string     `json:"extracted,omitempty"`
 	// TargetCurrency is the account's currency; ForeignCurrencies are the
 	// other currencies found in the file (they need a rate).
 	TargetCurrency    string   `json:"target_currency,omitempty"`
 	ForeignCurrencies []string `json:"foreign_currencies,omitempty"`
+	// Kinds is what each value of the type column means (Mapping.Kinds).
+	// Values are the different values in each column that has only a few,
+	// for saying what a type column's values mean; KindGuesses are what
+	// GuessKind makes of them, where it makes anything.
+	Kinds       map[string]string   `json:"kinds,omitempty"`
+	Values      map[string][]string `json:"values,omitempty"`
+	KindGuesses map[string]string   `json:"kind_guesses,omitempty"`
+	// Suggested are columns for investments that a saved schema predating
+	// them doesn't map, offered when its columns are changed.
+	Suggested []importer.ColumnMap `json:"suggested,omitempty"`
+}
+
+// maxColumnValues is the most different values a column can have and still
+// be offered as a type column whose values say what each row is.
+const maxColumnValues = 30
+
+// fillValues notes the columns with few different values, and guesses what
+// they mean as activity types.
+func (det *Detection) fillValues(table [][]string, hasHeader bool) {
+	det.Values, det.KindGuesses = nil, nil
+	if len(table) == 0 || !hasHeader {
+		return
+	}
+	header, body := table[0], table[1:]
+	values := map[string][]string{}
+	guesses := map[string]string{}
+	for i, h := range header {
+		seen := map[string]bool{}
+		var vals []string
+		for _, r := range body {
+			if i >= len(r) {
+				continue
+			}
+			v := strings.TrimSpace(r[i])
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			vals = append(vals, v)
+			if len(vals) > maxColumnValues {
+				break
+			}
+		}
+		if len(vals) == 0 || len(vals) > maxColumnValues {
+			continue
+		}
+		sort.Strings(vals)
+		values[h] = vals
+		for v, k := range importer.GuessKinds(vals) {
+			guesses[v] = k
+		}
+	}
+	if len(values) > 0 {
+		det.Values = values
+	}
+	if len(guesses) > 0 {
+		det.KindGuesses = guesses
+	}
+}
+
+// suggestHoldingColumns offers the investment columns AutoMapping finds
+// that a saved mapping doesn't use.
+func (det *Detection) suggestHoldingColumns(kind importer.Kind, m *importer.Mapping) {
+	if (kind != importer.KindCSV && kind != importer.KindXLSX) || len(det.Sample) == 0 {
+		return
+	}
+	used := map[string]bool{}
+	for _, c := range m.Columns {
+		used[c.Role], used["col:"+c.Source] = true, true
+	}
+	for _, c := range importer.AutoMapping(kind, det.Sample[0], det.Sample[1:]).Columns {
+		if importer.IsHoldingRole(c.Role) && !used[c.Role] && !used["col:"+c.Source] {
+			det.Suggested = append(det.Suggested, c)
+		}
+	}
+}
+
+// autoKinds turns on the type column's meanings when its values look like
+// a savings or investment account's activity (dividends, top-ups).
+func (det *Detection) autoKinds(m *importer.Mapping) {
+	for _, c := range m.Columns {
+		if c.Role != importer.RoleTypeHint {
+			continue
+		}
+		if g := importer.GuessKinds(det.Values[c.Source]); len(g) > 0 {
+			det.Kinds = g
+		}
+	}
 }
 
 func (s *Service) Upload(filename string, data []byte, accountID *string) (*Batch, error) {
@@ -146,15 +245,17 @@ func (s *Service) Detect(batchID string, kind importer.Kind, filename string, da
 			det.HasHeader = true
 			det.Sample = sampleTable(table, detectionSampleLines+1)
 		}
+		det.fillValues(table, true)
 		if m, schema := s.matchSavedSchema(kind, table); schema != nil {
 			return s.applySavedSchema(batchID, m, schema, data, det)
 		}
 		if len(table) > 0 {
-			m := importer.AutoMapping(kind, table[0], nil)
+			m := importer.AutoMapping(kind, table[0], sampleTable(table[1:], 20))
 			det.Columns = m.Columns
 			det.HasHeader = true
 			det.Delimiter = delim
 			det.Confidence = 0.5
+			det.autoKinds(m)
 		}
 	case importer.KindXLSX:
 		sheets, table, err := importer.ReadXLSX(data, "")
@@ -166,13 +267,15 @@ func (s *Service) Detect(batchID string, kind importer.Kind, filename string, da
 			det.HasHeader = true
 			det.Sample = sampleTable(table, detectionSampleLines+1)
 		}
+		det.fillValues(table, true)
 		if m, schema := s.matchSavedSchema(kind, table); schema != nil {
 			return s.applySavedSchema(batchID, m, schema, data, det)
 		}
 		if len(table) > 0 {
-			m := importer.AutoMapping(kind, table[0], nil)
+			m := importer.AutoMapping(kind, table[0], sampleTable(table[1:], 20))
 			det.Columns = m.Columns
 			det.Confidence = 0.5
+			det.autoKinds(m)
 		}
 	case importer.KindQIF, importer.KindOFX:
 		table, err := importer.StructuredTable(kind, data)
@@ -208,85 +311,14 @@ func (s *Service) applySavedSchema(batchID string, m *importer.Mapping, schema *
 	det.MatchedSchema = schema.Name
 	det.BankHint = schema.BankHint
 	det.DateFormat = m.DateFormat
-	det.Amount, det.FXRates = m.Amount, m.FXRates
+	det.Amount, det.FXRates, det.Kinds = m.Amount, m.FXRates, m.Kinds
+	det.suggestHoldingColumns(importer.Kind(det.Kind), m)
 	if schema.AccountID != nil {
 		if _, err := s.DB.Exec(`UPDATE import_batches SET account_id = ? WHERE id = ?`, *schema.AccountID, batchID); err != nil {
 			return nil, err
 		}
 	}
 	return s.applyMapping(batchID, m, data, &schema.ID, det)
-}
-
-func (s *Service) AIDetect(batchID string, data []byte, filename string) (*Batch, error) {
-	if s.Provider == nil {
-		return nil, &ValidationError{Message: "AI provider is not configured"}
-	}
-	batch, err := s.getBatch(batchID)
-	if err != nil {
-		return nil, err
-	}
-	if batch.Status != "awaiting_schema" {
-		return nil, &ValidationError{Message: "This import is past the mapping step"}
-	}
-	kind := importer.Kind(batch.Mime)
-	var table [][]string
-	switch kind {
-	case importer.KindCSV:
-		table, _, err = importer.ReadCSV(data)
-	case importer.KindXLSX:
-		_, table, err = importer.ReadXLSX(data, "")
-	case importer.KindQIF, importer.KindOFX:
-		table, err = importer.StructuredTable(kind, data)
-	default:
-		return nil, &ValidationError{Message: "AI mapping isn't supported for this file type"}
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(table) < 2 {
-		return nil, &ValidationError{Message: "Not enough rows to detect a schema"}
-	}
-	m, err := s.detectWithAI(kind, table)
-	if err != nil {
-		return nil, &ValidationError{Message: "AI detection failed: " + err.Error()}
-	}
-	det := &Detection{Kind: string(kind)}
-	if batch.Detection != nil {
-		_ = json.Unmarshal([]byte(*batch.Detection), det)
-	}
-	byName := map[string]importer.ColumnMap{}
-	for _, c := range m.Columns {
-		byName[c.Source] = c
-	}
-	det.Columns = make([]importer.ColumnMap, 0, len(table[0]))
-	for _, h := range table[0] {
-		h = strings.TrimSpace(h)
-		c, ok := byName[h]
-		if !ok {
-			c = importer.ColumnMap{Source: h, Role: importer.RoleIgnore}
-		}
-		det.Columns = append(det.Columns, c)
-	}
-	det.HasHeader = m.HasHeader
-	if m.Delimiter != "" {
-		det.Delimiter = m.Delimiter
-	}
-	det.DateFormat = mappingDateFormat(m)
-	det.BankHint = m.BankHint
-	det.ProposedName = m.ProposedName
-	det.Confidence = m.Confidence
-	det.Amount = m.Amount
-	det.MatchedSchema = ""
-	det.Sample = sampleTable(table, detectionSampleLines+1)
-	det.AIProposed = true
-	s.auditSchemaDetected(batchID, filename, det)
-	if err := s.markAwaitingSchema(batchID, det); err != nil {
-		return nil, err
-	}
-	if _, err := s.DB.Exec(`UPDATE import_batches SET parse_error = NULL WHERE id = ?`, batchID); err != nil {
-		return nil, err
-	}
-	return s.Get(batchID)
 }
 
 func mappingDateFormat(m *importer.Mapping) string {
@@ -299,60 +331,6 @@ func mappingDateFormat(m *importer.Mapping) string {
 		}
 	}
 	return ""
-}
-
-func (s *Service) detectWithAI(kind importer.Kind, table [][]string) (*importer.Mapping, error) {
-	headers := table[0]
-	sample := table[1:]
-	if len(sample) > detectionSampleLines {
-		sample = sample[:detectionSampleLines]
-	}
-	resp, _, err := s.Provider.CompleteStructured(&ai.StructuredRequest{
-		Capability: "schema_detection",
-		PromptJSON: map[string]any{
-			"format":      string(kind),
-			"columns":     headers,
-			"sample_rows": sample,
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	var m importer.Mapping
-	if err := json.Unmarshal([]byte(resp), &m); err != nil {
-		return nil, err
-	}
-	if err := validateMapping(&m, headers, sample); err != nil {
-		return nil, err
-	}
-	return &m, nil
-}
-
-func validateMapping(m *importer.Mapping, headers []string, sample [][]string) error {
-	hasDate, hasAmount := false, false
-	known := map[string]bool{}
-	for _, h := range headers {
-		known[strings.TrimSpace(h)] = true
-	}
-	for _, c := range m.Columns {
-		if !known[c.Source] {
-			return fmt.Errorf("column %q is not in the file", c.Source)
-		}
-		switch c.Role {
-		case importer.RoleDate:
-			hasDate = true
-		case importer.RoleAmount, importer.RoleAmountIn, importer.RoleAmountOut:
-			hasAmount = true
-		case importer.RoleDesc, importer.RoleCurrency, importer.RoleBalance,
-			importer.RoleTypeHint, importer.RoleMemo, importer.RoleSource, importer.RoleDestination, importer.RoleIgnore:
-		default:
-			return fmt.Errorf("unknown role %q", c.Role)
-		}
-	}
-	if !hasDate || !hasAmount {
-		return fmt.Errorf("mapping needs a date column and an amount column")
-	}
-	return nil
 }
 
 func (s *Service) applyMapping(batchID string, m *importer.Mapping, data []byte, schemaID *string, det *Detection) (*Batch, error) {
@@ -372,6 +350,8 @@ func (s *Service) applyMapping(batchID string, m *importer.Mapping, data []byte,
 		table, _, err = importer.ReadCSV(data)
 	case importer.KindQIF, importer.KindOFX:
 		table, err = importer.StructuredTable(kind, data)
+	case importer.KindPDF:
+		table, err = pdfTable(det)
 	default:
 		return nil, &ValidationError{Message: "Mapping doesn't apply to this file type"}
 	}
@@ -382,8 +362,16 @@ func (s *Service) applyMapping(batchID string, m *importer.Mapping, data []byte,
 		// The header sample is the schema fingerprint, so take it from the
 		// sheet actually parsed.
 		det.Sample = sampleTable(table, detectionSampleLines+1)
+		if kind != importer.KindPDF {
+			det.fillValues(table, m.HasHeader)
+		}
 		if err := s.storeDetection(batchID, det); err != nil {
 			return nil, err
+		}
+	}
+	for v, k := range m.Kinds {
+		if !importer.ValidKind(k) {
+			return nil, &ValidationError{Message: fmt.Sprintf("%q isn't a kind of activity (type %q)", k, v)}
 		}
 	}
 	target := s.targetCurrency(batch)
@@ -504,6 +492,7 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 		if _, err := tx.Exec(`DELETE FROM import_staging WHERE batch_id = ?`, batchID); err != nil {
 			return err
 		}
+		preset := kindCategories(tx)
 		for _, r := range rows {
 			stagingID := util.NewID()
 			// Some banks (Chase) export text HTML-escaped: "Marks &amp; Spencer".
@@ -516,13 +505,29 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 			if r.OrigCurrency != "" {
 				origAmount, origCur = r.OrigAmountMinor, r.OrigCurrency
 			}
+			// A row whose type says it's paid in or taken out is a
+			// transfer: the categoriser leaves rows set by the user alone.
+			var catID any
+			source, needs := core.CategorySourceNone, 1
+			if c := preset[r.Kind]; c != "" {
+				catID, source, needs = c, core.CategorySourceUser, 0
+			}
+			// Dividends, interest and fees take no category.
+			if importer.IsReturn(r.Kind) {
+				needs = 0
+			}
+			// A trade isn't a transaction: nothing to categorise, and it's
+			// checked for repeats when it's confirmed.
+			if importer.IsTrade(r.Kind) {
+				dup, needs = nil, 0
+			}
 			if _, err := tx.Exec(`INSERT INTO import_staging
 				(id, batch_id, line_no, date, description, amount_minor, currency, source_text, destination_text, duplicate_of, raw, category_source, needs_review, created_at,
-				 original_amount_minor, original_currency)
-				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				 original_amount_minor, original_currency, kind, proposed_category_id, holding)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 				stagingID, batchID, r.Line, r.Date, r.Description, r.AmountMinor, r.Currency,
-				r.SourceText, r.DestinationText, dup, string(raw), core.CategorySourceNone, 1, util.NowStr(),
-				origAmount, origCur); err != nil {
+				r.SourceText, r.DestinationText, dup, string(raw), source, needs, util.NowStr(),
+				origAmount, origCur, r.Kind, catID, stagedHoldingOf(r)); err != nil {
 				return err
 			}
 			count++
@@ -530,6 +535,121 @@ func (s *Service) stageRows(batchID string, rows []importer.Row) (int, error) {
 		return nil
 	})
 	return count, err
+}
+
+// stagedHolding is a staged trade's or dividend's investment, and a
+// trade's quantity and price (import_staging.holding).
+type stagedHolding struct {
+	holdings.Ident
+	Quantity int64  `json:"quantity,omitempty"`
+	Price    string `json:"price,omitempty"`
+	// Investment is the investment a dividend was linked to at review, by
+	// name; "" for none, nil when left to MatchDividend.
+	Investment *string `json:"investment,omitempty"`
+}
+
+// dividendLink is the investment a staged dividend is linked to when the
+// import's confirmed: the one chosen at review, or the match; when
+// nothing matches, a new one only if the statement gave its ISIN or
+// ticker, as a description alone isn't enough to go on.
+func dividendLink(tx *sql.Tx, accountID string, sh stagedHolding, desc string) (*string, error) {
+	if sh.Investment != nil {
+		if strings.TrimSpace(*sh.Investment) == "" {
+			return nil, nil
+		}
+		id, ok, err := holdings.FindOrCreate(tx, holdings.Ident{Name: *sh.Investment})
+		if err != nil || !ok {
+			return nil, err
+		}
+		return &id, nil
+	}
+	id, ok, err := holdings.MatchDividend(tx, accountID, sh.Ident, desc)
+	if err != nil {
+		return nil, err
+	}
+	if !ok && (sh.ISIN != "" || sh.Ticker != "") {
+		id, ok, err = holdings.FindOrCreate(tx, sh.Ident)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !ok {
+		return nil, nil
+	}
+	return &id, nil
+}
+
+// proposedInvestment is what the review shows a staged dividend will be
+// linked to (see dividendLink), by name; "" for nothing.
+func proposedInvestment(q holdings.Querier, accountID string, sh stagedHolding, desc string) (string, error) {
+	if sh.Investment != nil {
+		return strings.TrimSpace(*sh.Investment), nil
+	}
+	id, ok, err := holdings.MatchDividend(q, accountID, sh.Ident, desc)
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		var name string
+		err := q.QueryRow(`SELECT name FROM instruments WHERE id = ?`, id).Scan(&name)
+		return name, err
+	}
+	if sh.ISIN != "" || sh.Ticker != "" {
+		return firstNonEmptyStr(sh.Name, sh.Ticker, sh.ISIN), nil
+	}
+	return "", nil
+}
+
+func firstNonEmptyStr(ss ...string) string {
+	for _, s := range ss {
+		if s = strings.TrimSpace(s); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func stagedHoldingOf(r importer.Row) string {
+	if !importer.IsTrade(r.Kind) && r.Kind != importer.KindDividend {
+		return ""
+	}
+	h := stagedHolding{Ident: holdings.Ident{Name: r.Description, ISIN: r.ISIN, Ticker: r.Ticker}}
+	if importer.IsTrade(r.Kind) {
+		h.Quantity, h.Price = r.Quantity, r.Price
+	}
+	b, _ := json.Marshal(h)
+	return string(b)
+}
+
+// The system category a row's kind decides: money paid in or taken out is
+// a transfer.
+const sysInternal = "c-system-internal"
+
+// kindCategories are the categories rows of each kind are put in; a system
+// category that's somehow missing isn't used.
+func kindCategories(tx *sql.Tx) map[string]string {
+	out := map[string]string{}
+	var n int
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM categories WHERE id = ? AND deleted_at IS NULL`, sysInternal).Scan(&n)
+	if n > 0 {
+		out[importer.KindDeposit], out[importer.KindWithdrawal] = sysInternal, sysInternal
+	}
+	return out
+}
+
+// txKind is what a staged row's kind (an importer kind) is kept as on its
+// transaction:
+// deposits and withdrawals are transfers, which say that already.
+func txKind(k string) string {
+	switch k {
+	case importer.KindDividend:
+		return core.KindDividend
+	case importer.KindInterest:
+		return core.KindInterest
+	case importer.KindFee:
+		return core.KindFee
+	}
+	return ""
 }
 
 // duplicateOf is the id of a transaction already in the account that a
@@ -717,9 +837,8 @@ func (s *Service) ApplySchemaPublic(batchID string, m *importer.Mapping, data []
 	det.Delimiter = m.Delimiter
 	det.Columns = m.Columns
 	det.DateFormat = mappingDateFormat(m)
-	det.Amount, det.FXRates = m.Amount, m.FXRates
+	det.Amount, det.FXRates, det.Kinds = m.Amount, m.FXRates, m.Kinds
 	det.MatchedSchema = ""
-	det.AIProposed = false
 	return s.applyMapping(batchID, m, data, nil, det)
 }
 
@@ -728,22 +847,6 @@ func sampleTable(table [][]string, n int) [][]string {
 		return table[:n]
 	}
 	return table
-}
-
-func (s *Service) auditSchemaDetected(batchID, filename string, det *Detection) {
-	err := s.DB.WithTx(func(tx *sql.Tx) error {
-		_, err := s.Audit.Write(tx, audit.Input{
-			Actor: core.ActorAI, Action: "import.schema_detected",
-			EntityType: "import_batch", EntityID: batchID,
-			Title: fmt.Sprintf("Detected schema %s", det.ProposedName),
-			Sub:   fmt.Sprintf("%s · %.0f%% confidence · %d columns", filename, det.Confidence*100, len(det.Columns)),
-			After: map[string]any{"kind": det.Kind, "columns": det.Columns, "confidence": det.Confidence},
-		})
-		return err
-	})
-	if err != nil {
-		return
-	}
 }
 
 func (s *Service) matchSavedSchema(kind importer.Kind, table [][]string) (*importer.Mapping, *core.ImportSchema) {
@@ -805,13 +908,23 @@ type StagedRow struct {
 	SuggestedConfidence   *float64 `json:"suggested_confidence,omitempty"`
 	OriginalAmountMinor   *int64   `json:"original_amount_minor,omitempty"`
 	OriginalCurrency      string   `json:"original_currency,omitempty"`
+	Kind                  string   `json:"kind,omitempty"`
+	// A trade's units, as the review shows them.
+	Units string `json:"units,omitempty"`
+	// Linkable is set on a dividend going into a savings account, which
+	// links it to Investment (a name, "" for none) when it's imported.
+	Linkable   bool   `json:"linkable,omitempty"`
+	Investment string `json:"investment,omitempty"`
 }
 
 func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsReview, duplicates int, err error) {
+	var accountID, accountType string
+	_ = s.DB.QueryRow(`SELECT COALESCE(b.account_id, ''), COALESCE(a.type, '') FROM import_batches b
+		LEFT JOIN accounts a ON a.id = b.account_id WHERE b.id = ?`, batchID).Scan(&accountID, &accountType)
 	brows, e := s.DB.Query(`SELECT st.id, st.line_no, st.date, st.description, st.destination_text, st.amount_minor, st.currency,
 		st.proposed_category_id, COALESCE(c.name,''), st.category_source, st.category_confidence, st.needs_review, st.duplicate_of,
 		st.suggested_category_id, COALESCE(sc.name,''), st.suggested_confidence,
-		st.original_amount_minor, COALESCE(st.original_currency, '')
+		st.original_amount_minor, COALESCE(st.original_currency, ''), st.kind, st.holding
 		FROM import_staging st
 		LEFT JOIN categories c ON c.id = st.proposed_category_id
 		LEFT JOIN categories sc ON sc.id = st.suggested_category_id
@@ -825,12 +938,30 @@ func (s *Service) Review(batchID string) (rows []*StagedRow, confident, needsRev
 		var catID, dup, sugID sql.NullString
 		var conf, sugConf sql.NullFloat64
 		var needs int
+		var holding string
 		if e := brows.Scan(&r.ID, &r.Line, &r.Date, &r.Description, &r.Destination, &r.AmountMinor, &r.Currency,
 			&catID, &r.CategoryName, &r.CategorySource, &conf, &needs, &dup,
-			&sugID, &r.SuggestedCategoryName, &sugConf, &r.OriginalAmountMinor, &r.OriginalCurrency); e != nil {
+			&sugID, &r.SuggestedCategoryName, &sugConf, &r.OriginalAmountMinor, &r.OriginalCurrency, &r.Kind, &holding); e != nil {
 			return nil, 0, 0, 0, e
 		}
+		if importer.IsTrade(r.Kind) && holding != "" {
+			var h stagedHolding
+			if json.Unmarshal([]byte(holding), &h) == nil {
+				r.Units = importer.FormatQuantity(h.Quantity)
+			}
+		}
+		if r.Kind == importer.KindDividend && accountType == core.AccountSavings {
+			var h stagedHolding
+			_ = json.Unmarshal([]byte(holding), &h)
+			r.Linkable = true
+			if r.Investment, e = proposedInvestment(s.DB, accountID, h, r.Description); e != nil {
+				return nil, 0, 0, 0, e
+			}
+		}
 		r.Type = typeFor(r.AmountMinor)
+		if importer.IsReturn(r.Kind) {
+			r.Type = core.TypeReturn
+		}
 		r.GroupKey = GroupKey(r.Description, r.Destination, r.AmountMinor)
 		if catID.Valid {
 			s := catID.String
@@ -869,6 +1000,13 @@ type ReviewPatch struct {
 		RowIDs     []string `json:"row_ids"`
 		CategoryID string   `json:"category_id"`
 	} `json:"set_category,omitempty"`
+	// SetInvestment links dividends to an investment by name ("" for
+	// none): the rows given and the batch's other dividends with the same
+	// description.
+	SetInvestment *struct {
+		RowIDs []string `json:"row_ids"`
+		Name   string   `json:"name"`
+	} `json:"set_investment,omitempty"`
 	AcceptSuggestions bool     `json:"accept_suggestions,omitempty"`
 	AcceptConfident   bool     `json:"accept_confident"`
 	ForceImport       []string `json:"force_import,omitempty"`
@@ -884,6 +1022,11 @@ func (s *Service) ApplyReview(batchID string, p ReviewPatch) error {
 				}
 			}
 			if err := syncForcedRows(tx, batchID, p.ForceImport); err != nil {
+				return err
+			}
+		}
+		if p.SetInvestment != nil {
+			if err := setInvestment(tx, batchID, p.SetInvestment.RowIDs, strings.TrimSpace(p.SetInvestment.Name)); err != nil {
 				return err
 			}
 		}
@@ -1019,7 +1162,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			return &ValidationError{Message: "This import has already been confirmed or cancelled, perhaps on another device."}
 		}
 		rows, err := tx.Query(`SELECT id, line_no, date, description, amount_minor, currency, source_text, destination_text, proposed_category_id, duplicate_of, raw,
-			original_amount_minor, COALESCE(original_currency, '')
+			original_amount_minor, COALESCE(original_currency, ''), kind, holding
 			FROM import_staging WHERE batch_id = ? ORDER BY line_no ASC`, batchID)
 		if err != nil {
 			return err
@@ -1035,6 +1178,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			raw                            string
 			origAmount                     *int64
 			origCurrency                   string
+			kind, holding                  string
 		}
 		var rowsData []stagedRow
 		for rows.Next() {
@@ -1042,7 +1186,7 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 			var catID, dup sql.NullString
 			var orig sql.NullInt64
 			if err := rows.Scan(&r.id, &r.line, &r.date, &r.desc, &r.amount, &r.currency, &r.sourceText, &r.destText, &catID, &dup, &r.raw,
-				&orig, &r.origCurrency); err != nil {
+				&orig, &r.origCurrency, &r.kind, &r.holding); err != nil {
 				rows.Close()
 				return err
 			}
@@ -1062,11 +1206,49 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 		}
 		rows.Close()
 
-		imported := 0
+		imported, traded := 0, 0
 		perCategory := map[string]int{}
 		var firstDate, lastDate string
+		span := func(date string) {
+			if firstDate == "" || date < firstDate {
+				firstDate = date
+			}
+			if date > lastDate {
+				lastDate = date
+			}
+		}
+		var accountType string
+		_ = tx.QueryRow(`SELECT type FROM accounts WHERE id = ?`, accountID).Scan(&accountType)
 		for _, r := range rowsData {
 			if r.duplicateOf != nil {
+				continue
+			}
+			var sh stagedHolding
+			if r.holding != "" {
+				_ = json.Unmarshal([]byte(r.holding), &sh)
+			}
+			// Trades go into the account's holdings (savings accounts
+			// only), not its transactions.
+			if importer.IsTrade(r.kind) {
+				if accountType != core.AccountSavings {
+					return &ValidationError{Message: "Buys and sells can only go into a savings account. Pick one, or leave them out under Change columns."}
+				}
+				instID, ok, err := holdings.FindOrCreate(tx, sh.Ident)
+				if err != nil {
+					return err
+				}
+				if !ok || sh.Quantity <= 0 {
+					continue
+				}
+				added, err := holdings.InsertTrade(tx, holdings.Trade{AccountID: accountID, InstrumentID: instID, Date: r.date,
+					Side: r.kind, Quantity: sh.Quantity, AmountMinor: r.amount, Price: sh.Price, ImportBatchID: batchID})
+				if err != nil {
+					return err
+				}
+				if added {
+					traded++
+					span(r.date)
+				}
 				continue
 			}
 			t := &core.Transaction{
@@ -1077,27 +1259,31 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 				SourceText:     r.sourceText, DestinationText: r.destText,
 				ImportBatchID: &batchID, DedupeHash: repos.DedupeHash(accountID, r.date, r.amount, r.desc),
 				OriginalAmountMinor: r.origAmount, OriginalCurrency: r.origCurrency,
+				Kind: txKind(r.kind),
 			}
-			if r.categoryID == nil {
+			if importer.IsReturn(r.kind) {
+				t.Type, t.CategoryID = core.TypeReturn, nil
+			}
+			if t.CategoryID == nil {
 				t.CategorySource = core.CategorySourceNone
+			}
+			if r.kind == importer.KindDividend && accountType == core.AccountSavings {
+				if t.InstrumentID, err = dividendLink(tx, accountID, sh, r.desc); err != nil {
+					return err
+				}
 			}
 			if err := s.Txs.Create(tx, t); err != nil {
 				return err
 			}
 			imported++
-			if r.categoryID != nil {
+			if t.CategoryID != nil {
 				var name string
 				_ = tx.QueryRow(`SELECT name FROM categories WHERE id = ?`, *r.categoryID).Scan(&name)
 				perCategory[name]++
 			}
-			if firstDate == "" || r.date < firstDate {
-				firstDate = r.date
-			}
-			if r.date > lastDate {
-				lastDate = r.date
-			}
+			span(r.date)
 		}
-		if imported == 0 {
+		if imported == 0 && traded == 0 {
 			return &ValidationError{Message: "Nothing to import — all rows are duplicates"}
 		}
 		diff := []audit.DiffLine{}
@@ -1111,10 +1297,10 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 		_, err = s.Audit.Write(tx, audit.Input{
 			Actor: core.ActorUser, Action: "import.confirmed",
 			EntityType: "import_batch", EntityID: batchID,
-			Title:  fmt.Sprintf("Imported %d transactions", imported),
+			Title:  importTitle(imported, traded),
 			Sub:    fmt.Sprintf("%s · %s → %s", batch.Filename, firstDate, lastDate),
 			Diff:   diff,
-			After:  map[string]any{"batch_id": batchID, "imported": imported},
+			After:  map[string]any{"batch_id": batchID, "imported": imported, "trades": traded},
 			Revert: map[string]any{"batch_id": batchID},
 		})
 		return err
@@ -1128,6 +1314,17 @@ func (s *Service) Confirm(batchID, accountID, schemaName string) (*Batch, error)
 		s.AfterCommit(batchID)
 	}
 	return s.Get(batchID)
+}
+
+// importTitle is how the history names a confirmed import.
+func importTitle(imported, traded int) string {
+	switch {
+	case traded == 0:
+		return fmt.Sprintf("Imported %d transactions", imported)
+	case imported == 0:
+		return fmt.Sprintf("Imported %d trades", traded)
+	}
+	return fmt.Sprintf("Imported %d transactions and %d trades", imported, traded)
 }
 
 func (s *Service) rememberSchema(batchID string, batch *core.ImportBatch, accountID, name string) error {
@@ -1157,7 +1354,7 @@ func (s *Service) rememberSchema(batchID string, batch *core.ImportBatch, accoun
 		HasHeader: det.HasHeader, Delimiter: det.Delimiter,
 		Columns: det.Columns, BankHint: det.BankHint,
 		DateFormat: det.DateFormat, Confidence: det.Confidence,
-		Amount: det.Amount, FXRates: det.FXRates,
+		Amount: det.Amount, FXRates: det.FXRates, Kinds: det.Kinds,
 	}
 	schema, err := s.saveSchema(name, det.BankHint, &m, det.Sample[0], det.Confidence, &accountID)
 	if err != nil {
@@ -1458,8 +1655,24 @@ func (s *Service) MoveToAccount(batchID, accountID string) (*Batch, error) {
 			txs = append(txs, m)
 		}
 		rows.Close()
-		if len(txs) == 0 {
+		var trades int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM holding_events WHERE import_batch_id = ? AND account_id = ? AND deleted_at IS NULL`,
+			batchID, from).Scan(&trades); err != nil {
+			return err
+		}
+		if len(txs) == 0 && trades == 0 {
 			return &ValidationError{Message: "None of this import's transactions are still in " + fromName}
+		}
+		if trades > 0 {
+			var typ string
+			_ = tx.QueryRow(`SELECT type FROM accounts WHERE id = ?`, accountID).Scan(&typ)
+			if typ != core.AccountSavings {
+				return &ValidationError{Message: "This import has trades in it, so it can only go to a savings account"}
+			}
+			if _, err := tx.Exec(`UPDATE holding_events SET account_id = ?, updated_at = ? WHERE import_batch_id = ? AND account_id = ? AND deleted_at IS NULL`,
+				accountID, util.NowStr(), batchID, from); err != nil {
+				return err
+			}
 		}
 		linked := 0
 		for _, m := range txs {
@@ -1501,4 +1714,41 @@ func (s *Service) MoveToAccount(batchID, accountID string) (*Batch, error) {
 		return nil, err
 	}
 	return s.Get(batchID)
+}
+
+// setInvestment records the investment chosen at review for the dividends
+// rowIDs and the batch's others with the same description.
+func setInvestment(tx *sql.Tx, batchID string, rowIDs []string, name string) error {
+	for _, id := range rowIDs {
+		rows, err := tx.Query(`SELECT o.id, o.holding FROM import_staging st
+			JOIN import_staging o ON o.batch_id = st.batch_id AND o.kind = 'dividend' AND o.description = st.description COLLATE NOCASE
+			WHERE st.id = ? AND st.batch_id = ?`, id, batchID)
+		if err != nil {
+			return err
+		}
+		type staged struct{ id, holding string }
+		var all []staged
+		for rows.Next() {
+			var r staged
+			if err := rows.Scan(&r.id, &r.holding); err != nil {
+				rows.Close()
+				return err
+			}
+			all = append(all, r)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, r := range all {
+			var h stagedHolding
+			_ = json.Unmarshal([]byte(r.holding), &h)
+			h.Investment = &name
+			b, _ := json.Marshal(h)
+			if _, err := tx.Exec(`UPDATE import_staging SET holding = ? WHERE id = ?`, string(b), r.id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

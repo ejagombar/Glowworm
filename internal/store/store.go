@@ -137,12 +137,92 @@ func (s *DB) migrate() error {
 			continue
 		}
 		start := time.Now()
-		if err := s.WithTx(func(tx *sql.Tx) error { return applyMigration(tx, m) }); err != nil {
+		if strings.HasPrefix(m.up, foreignKeysOff) {
+			if err := s.applyWithoutForeignKeys(m); err != nil {
+				return err
+			}
+		} else if err := s.WithTx(func(tx *sql.Tx) error { return applyMigration(tx, m) }); err != nil {
 			return err
 		}
 		fmt.Printf("store: applied migration %04d_%s (%dms)\n", m.version, m.name, time.Since(start).Milliseconds())
 	}
 	return nil
+}
+
+// foreignKeysOff starts a migration that rebuilds a table, which SQLite
+// only does safely with foreign keys off: dropping the old table would
+// otherwise cascade to the rows that refer to it.
+const foreignKeysOff = "-- glowworm:foreign-keys=off"
+
+// applyWithoutForeignKeys applies m on a connection with foreign keys
+// off, and commits only if every foreign key still holds afterwards.
+func (s *DB) applyWithoutForeignKeys(m mig) error {
+	ctx := context.Background()
+	conn, err := s.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var fk int
+	if err := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer func() {
+		if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA foreign_keys = %d`, fk)); err != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Rows that already broke a foreign key (none should, as they're
+	// enforced) aren't the migration's doing, and mustn't stop the upgrade.
+	before, err := foreignKeyViolations(tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := applyMigration(tx, m); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	after, err := foreignKeyViolations(tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	for v := range after {
+		if !before[v] {
+			_ = tx.Rollback()
+			return fmt.Errorf("store: migration %04d_%s would break foreign keys (%s)", m.version, m.name, v)
+		}
+	}
+	return tx.Commit()
+}
+
+// foreignKeyViolations are the rows whose foreign keys point at nothing,
+// as "table rowid → parent".
+func foreignKeyViolations(tx *sql.Tx) (map[string]bool, error) {
+	rows, err := tx.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var table, parent string
+		var rowid sql.NullInt64
+		var fkid int
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return nil, err
+		}
+		out[fmt.Sprintf("%s %d → %s", table, rowid.Int64, parent)] = true
+	}
+	return out, rows.Err()
 }
 
 func (s *DB) appliedMigrations() (map[int]bool, error) {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -14,7 +15,6 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core"
 	"github.com/ejagombar/Glowworm/internal/core/accounts"
 	"github.com/ejagombar/Glowworm/internal/core/audit"
-	"github.com/ejagombar/Glowworm/internal/core/balances"
 	"github.com/ejagombar/Glowworm/internal/core/ledger"
 	"github.com/ejagombar/Glowworm/internal/core/periods"
 	"github.com/ejagombar/Glowworm/internal/core/query"
@@ -105,10 +105,12 @@ func validPeriod(p string) bool {
 	return ok && p != periods.ThisMonthPreset
 }
 
-func (a *App) base(w http.ResponseWriter, r *http.Request, view, title string) (*viewBase, error) {
-	s := a.Settings.Get()
-	period, from, to := a.selectedPeriod(w, r)
-	from, to, label := periods.Resolve(period, from, to, a.Clock.TodayTime())
+// resolvedPeriod is the selected period (see selectedPeriod), its first
+// and last days ("" for an open end) and its name as the date range button
+// shows it.
+func (a *App) resolvedPeriod(w http.ResponseWriter, r *http.Request) (period, from, to, label string) {
+	period, from, to = a.selectedPeriod(w, r)
+	from, to, label = periods.Resolve(period, from, to, a.Clock.TodayTime())
 	if label == "" {
 		label = periods.Labels[periods.All]
 	}
@@ -117,6 +119,12 @@ func (a *App) base(w http.ResponseWriter, r *http.Request, view, title string) (
 	if period == periods.Custom && from != "" && to != "" {
 		label = shortDate(from) + " – " + shortDate(to)
 	}
+	return period, from, to, label
+}
+
+func (a *App) base(w http.ResponseWriter, r *http.Request, view, title string) (*viewBase, error) {
+	s := a.Settings.Get()
+	period, from, to, label := a.resolvedPeriod(w, r)
 	privacy := s.PrivacyDefault
 	if c, err := r.Cookie(privacyCookie); err == nil {
 		privacy = c.Value == "1"
@@ -147,6 +155,22 @@ type accountCard struct {
 	Corrections  int
 	OpeningMinor int64
 	OpeningDate  string
+}
+
+// accountTypeOrder is where each type of account goes in a list sorted by
+// type: debit, then credit, then savings.
+var accountTypeOrder = map[string]int{"debit": 0, "credit": 1, "savings": 2}
+
+// byType sorts cards by type, keeping their order within a type.
+func byType(cards []*accountCard) []*accountCard {
+	rank := func(t string) int {
+		if r, ok := accountTypeOrder[t]; ok {
+			return r
+		}
+		return len(accountTypeOrder)
+	}
+	sort.SliceStable(cards, func(i, j int) bool { return rank(cards[i].Type) < rank(cards[j].Type) })
+	return cards
 }
 
 func (a *App) accountCards(counts map[string]int) ([]*accountCard, error) {
@@ -199,18 +223,22 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	incomeMinor, spendMinor := a.monthTotals()
-	incomeTrendLabel, incomeTrendDate := a.lastIncomeTrend()
-	spendPct, spendDir := a.spendTrend()
-
-	// The three charts are cut from one reading of the accounts' history.
-	seriesFrom, seriesTo := seriesStart(a), a.Clock.Today()
-	history, historyErr := loadBalanceHistory(a, max(seriesFrom, seriesTo))
+	// The three charts are cut from one reading of the accounts' history,
+	// over the selected date range (clipped to the history there is and to
+	// today). The range's own first and last days are points too, so the
+	// line spans the whole range rather than starting at its first
+	// transaction.
+	today := a.Clock.Today()
+	seriesFrom, seriesTo := max(seriesStart(a), base.PeriodFrom), today
+	if base.PeriodTo != "" {
+		seriesTo = min(base.PeriodTo, today)
+	}
+	history, historyErr := loadBalanceHistory(a, seriesTo)
 	heroSeries := func(scope string) string {
-		if historyErr != nil {
+		if historyErr != nil || seriesFrom > seriesTo {
 			return balanceSeriesJSON(scope, nil, nil)
 		}
-		labels, values := history.series(seriesFrom, seriesTo, a.Clock.Today(), scope)
+		labels, values := history.series(seriesFrom, seriesTo, today, scope, seriesFrom, seriesTo)
 		return balanceSeriesJSON(scope, labels, values)
 	}
 	seriesData := heroSeries("all")
@@ -224,86 +252,23 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 
 	data := struct {
 		*viewBase
-		Accounts        []*accountCard
-		AvailableMinor  int64
-		SavingsMinor    int64
-		IncomeMinor     int64
-		IncomeTrend     string
-		IncomeTrendDate string
-		SpendMinor      int64
-		SpendPct        string
-		SpendDir        string
-		HeroChart       string
-		HeroAvailable   string
-		HeroSavings     string
-		Widgets         []*WidgetView
+		Accounts       []*accountCard
+		AvailableMinor int64
+		SavingsMinor   int64
+		HeroChart      string
+		HeroAvailable  string
+		HeroSavings    string
+		Widgets        []*PinnedGroup
 	}{
 		viewBase:       base,
 		Accounts:       cards,
 		AvailableMinor: available, SavingsMinor: savings,
-		IncomeMinor: incomeMinor,
-		IncomeTrend: incomeTrendLabel, IncomeTrendDate: incomeTrendDate,
-		SpendMinor: spendMinor, SpendPct: spendPct, SpendDir: spendDir,
 		HeroChart:     seriesData,
 		HeroAvailable: seriesAvailable,
 		HeroSavings:   seriesSavings,
-		Widgets:       widgetViews,
+		Widgets:       groupPinned(widgetViews),
 	}
 	return a.Render.Render(w, "dashboard", data)
-}
-
-func (a *App) monthTotals() (income, spend int64) {
-	from, to := periods.ThisMonth(a.Clock.TodayTime())
-	var i, sp any
-	_ = a.DB.QueryRow(`SELECT COALESCE(SUM(amount_minor),0) FROM transactions
-		WHERE deleted_at IS NULL AND type='income' AND date BETWEEN ? AND ?`, from, to).Scan(&i)
-	_ = a.DB.QueryRow(`SELECT COALESCE(SUM(-amount_minor),0) FROM transactions
-		WHERE deleted_at IS NULL AND type='expense' AND date BETWEEN ? AND ?`, from, to).Scan(&sp)
-	income, _ = i.(int64)
-	spend, _ = sp.(int64)
-	return income, spend
-}
-
-func (a *App) lastIncomeTrend() (string, string) {
-	var label, date string
-	err := a.DB.QueryRow(`SELECT rk.label, t.date FROM transactions t
-		JOIN recurring_keys rk ON rk.key = t.recurring_key
-		WHERE t.deleted_at IS NULL AND t.type='income' AND t.recurring_key IS NOT NULL
-		ORDER BY t.date DESC LIMIT 1`).Scan(&label, &date)
-	if err != nil {
-		var l2 string
-		err2 := a.DB.QueryRow(`SELECT description, date FROM transactions
-			WHERE deleted_at IS NULL AND type='income' ORDER BY date DESC LIMIT 1`).Scan(&l2, &date)
-		if err2 != nil {
-			return "", ""
-		}
-		return l2, date
-	}
-	return label, date
-}
-
-func (a *App) spendTrend() (string, string) {
-	_, to := periods.ThisMonth(a.Clock.TodayTime())
-	pf, pt := periods.PrevMonth(a.Clock.TodayTime())
-	var cur, prev any
-	_ = a.DB.QueryRow(`SELECT COALESCE(SUM(-amount_minor),0) FROM transactions
-		WHERE deleted_at IS NULL AND type='expense' AND date BETWEEN ? AND ?`, pf[:8]+"01", to).Scan(&cur)
-	_ = a.DB.QueryRow(`SELECT COALESCE(SUM(-amount_minor),0) FROM transactions
-		WHERE deleted_at IS NULL AND type='expense' AND date BETWEEN ? AND ?`, pf, pt).Scan(&prev)
-	c, _ := cur.(int64)
-	p, _ := prev.(int64)
-	if p == 0 {
-		return "", "flat"
-	}
-	pct := int(float64(c-p) / float64(p) * 100)
-	sign := "+"
-	dir := "up"
-	if pct < 0 {
-		sign = "−"
-		pct = -pct
-		dir = "down"
-	}
-	return fmt.Sprintf("%s%d%% vs last month", sign, pct), dir
 }
 
 // balanceSeriesJSON is a balance chart's data for the dashboard: one line,
@@ -471,9 +436,9 @@ const maxSeriesPoints = 370
 
 // series is the combined balance of the accounts in scope on each day from
 // from to to that has a transaction, a correction or an opening balance, and
-// on today. An account's balance is its latest correction (or its opening
-// balance) plus the transactions since.
-func (h *balanceHistory) series(from, to, today, scope string) ([]string, []int64) {
+// on today and any extra days. An account's balance is its latest correction
+// (or its opening balance) plus the transactions since.
+func (h *balanceHistory) series(from, to, today, scope string, extra ...string) ([]string, []int64) {
 	if from > to {
 		from, to = to, from
 	}
@@ -497,8 +462,10 @@ func (h *balanceHistory) series(from, to, today, scope string) ([]string, []int6
 			dates[acc.openingDate] = true
 		}
 	}
-	if within(today) {
-		dates[today] = true
+	for _, d := range append(extra, today) {
+		if within(d) {
+			dates[d] = true
+		}
 	}
 	if len(dates) == 0 {
 		return nil, nil
@@ -583,6 +550,7 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		Type:       q.Get("type"),
 		From:       base.PeriodFrom,
 		To:         base.PeriodTo,
+		NoReturns:  true,
 	}
 	accountID := q.Get("account")
 	counts, err := a.Repos.Transactions.CountByAccount(base.PeriodFrom, base.PeriodTo)
@@ -593,6 +561,7 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	cards = byType(cards)
 	allRows, err := a.Repos.Transactions.DisplayRows(f, accountID)
 	if err != nil {
 		return err
@@ -617,9 +586,27 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		rows = rows[:transactionsPageSize]
 		hasMore = true
 	}
+	if err := a.findTransferMatches(f, rows); err != nil {
+		return err
+	}
+	unlinked, err := a.Repos.Transactions.CountUnlinkedTransfers(accountID, base.PeriodFrom, base.PeriodTo)
+	if err != nil {
+		return err
+	}
+	// Spending accounts lead; savings accounts sit apart, smaller.
+	var spending, saving []*accountCard
+	for _, c := range cards {
+		if c.Type == core.AccountSavings {
+			saving = append(saving, c)
+		} else {
+			spending = append(spending, c)
+		}
+	}
 	data := struct {
 		*viewBase
 		Accounts     []*accountCard
+		Spending     []*accountCard
+		Saving       []*accountCard
 		Rows         []*repos.DisplayRow
 		Categories   []*core.Category
 		SelectedAcc  string
@@ -631,14 +618,36 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		HasMore      bool
 		NextOffset   int
 		Sort, Dir    string
+		Unlinked     int
 	}{
-		viewBase: base, Accounts: cards, Rows: rows, Categories: cats,
+		viewBase: base, Accounts: cards, Spending: spending, Saving: saving, Rows: rows, Categories: cats,
 		SelectedAcc: accountID, SelectedName: selectedName,
 		FiltersQ: f.Q, FiltersCat: f.CategoryID, FiltersType: f.Type,
 		Today: a.Clock.Today(), HasMore: hasMore, NextOffset: len(rows),
-		Sort: sortKey, Dir: sortDir,
+		Sort: sortKey, Dir: sortDir, Unlinked: unlinked,
 	}
 	return a.Render.Render(w, "transactions", data)
+}
+
+// findTransferMatches gives each row of the unlinked transfers view its
+// likely other side: the same amount (within 1%) the other way, in another
+// account, within a week (transfers.Suggestion.Close), not yet linked.
+// Other views are left alone.
+func (a *App) findTransferMatches(f repos.ListFilter, rows []*repos.DisplayRow) error {
+	if f.Type != repos.UnlinkedTransfers {
+		return nil
+	}
+	for _, row := range rows {
+		row.Checked = true
+		sugs, err := a.Transfers.Suggestions(row.Rep.ID)
+		if err != nil {
+			return err
+		}
+		if len(sugs) > 0 && sugs[0].Close {
+			row.Match = sugs[0].Tx
+		}
+	}
+	return nil
 }
 
 // txSortParams reads the table's column sort; "" means the default (newest
@@ -670,6 +679,7 @@ func (a *App) handleTransactionsRows(w http.ResponseWriter, r *http.Request) err
 		Type:       q.Get("type"),
 		From:       base.PeriodFrom,
 		To:         base.PeriodTo,
+		NoReturns:  true,
 	}
 	accountID := q.Get("account")
 	offset := 0
@@ -702,6 +712,9 @@ func (a *App) handleTransactionsRows(w http.ResponseWriter, r *http.Request) err
 	if end < len(allRows) {
 		w.Header().Set("X-Has-More", "1")
 	}
+	if err := a.findTransferMatches(f, allRows[offset:end]); err != nil {
+		return err
+	}
 	w.Header().Set("X-Next-Offset", strconv.Itoa(end))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	for _, row := range allRows[offset:end] {
@@ -720,15 +733,29 @@ func (a *App) handleTransactionsRows(w http.ResponseWriter, r *http.Request) err
 // and how up to date its balance is.
 type savingsCard struct {
 	*accountCard
-	Card        *accountCard      // the same, for the balance panel template
-	Vals        []*core.Valuation // its recorded balances, newest first
+	Card        *accountCard        // the same, for the balance panel template
+	Vals        []*core.Valuation   // its recorded balances, newest first
+	Diffs       map[string]*valDiff // how each balance's check reads, by id
+	Returns     *savingsReturns
+	Holdings    *savingsHoldings
+	Payments    *savingsPayments // on its own page only
 	StatusText  string
 	Due         bool
 	NeverValued bool
+	// On the Savings page: the latest returns, and how many investments
+	// the account holds and what they're worth.
+	ReturnsLine  *returnsSummary
+	HoldingsLine string
 }
 
-// handleSavings is where savings are kept up to date and set up: each
-// savings account's balance and how old it is.
+// returnsSummary is a savings card's latest returns, e.g. "+£45.00 since
+// 1 Mar 2026".
+type returnsSummary struct {
+	Text, Class, Period string
+}
+
+// handleSavings lists the savings accounts, largest balance first, with what
+// matters at a glance; each opens its own page (handleSavingsAccount).
 func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 	base, err := a.base(w, r, "savings", "Savings")
 	if err != nil {
@@ -748,44 +775,163 @@ func (a *App) handleSavings(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		sc := &savingsCard{accountCard: c, Card: c}
-		// Sent with the page so the panel shows them as it opens, rather
-		// than growing once they've been fetched.
-		vals, err := a.Accounts.Valuations(c.ID)
-		if err != nil {
-			return err
-		}
-		sort.SliceStable(vals, func(i, j int) bool {
-			return vals[i].Date+vals[i].CreatedAt > vals[j].Date+vals[j].CreatedAt
-		})
-		sc.Vals = vals
 		if acc := book.Account(c.ID); acc != nil {
-			st := book.Status(acc)
-			sc.Due, sc.NeverValued = st.Due, st.DaysSince < 0
-			sc.StatusText = balanceAge(st)
+			a.fillStatus(sc, book, acc)
+			sc.ReturnsLine = summariseReturns(returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel, book.Today))
+			sc.HoldingsLine = holdingsOf(book, acc, base.Currency).Line()
 		}
 		saving = append(saving, sc)
 	}
+	// Largest first.
+	sort.SliceStable(saving, func(i, j int) bool { return saving[i].BalanceMinor > saving[j].BalanceMinor })
 	return a.Render.Render(w, "savings", struct {
 		*viewBase
 		Accounts []*savingsCard
 	}{base, saving})
 }
 
-// balanceAge says how old an account's latest recorded balance is.
-func balanceAge(st ledger.Status) string {
-	switch {
-	case st.DaysSince < 0:
-		return "No balance yet"
-	case st.DaysSince == 0:
-		return "Updated today"
-	case st.DaysSince == 1:
-		return "Updated yesterday"
-	case st.DaysSince < 60:
-		return fmt.Sprintf("Updated %d days ago", st.DaysSince)
-	case st.DaysSince < 730:
-		return fmt.Sprintf("Updated %d months ago", st.DaysSince/30)
+func (a *App) fillStatus(sc *savingsCard, book *ledger.Book, acc *ledger.Account) {
+	st := book.Status(acc)
+	sc.Due, sc.NeverValued = st.Due, st.DaysSince < 0
+	sc.StatusText = balanceAge(st)
+}
+
+func summariseReturns(r *savingsReturns) *returnsSummary {
+	if r == nil || len(r.Rows) == 0 {
+		return nil
 	}
-	return fmt.Sprintf("Updated %d years ago", st.DaysSince/365)
+	cells := r.Rows[len(r.Rows)-1].Cells
+	if len(cells) == 0 {
+		return nil
+	}
+	return &returnsSummary{Text: cells[0].Text, Class: cells[0].Class, Period: r.Period}
+}
+
+// savingsAccount is a savings account's card on its own page, or nil (and
+// a 404 sent) when there's no such savings account.
+func (a *App) savingsAccount(w http.ResponseWriter, r *http.Request, base *viewBase) (*savingsCard, *ledger.Book, *ledger.Account, error) {
+	cards, err := a.accountCards(nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	book, err := a.book(r.Context())
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, c := range cards {
+		if c.ID != r.PathValue("id") || c.Type != core.AccountSavings {
+			continue
+		}
+		acc := book.Account(c.ID)
+		if acc == nil {
+			break
+		}
+		sc := &savingsCard{accountCard: c, Card: c}
+		a.fillStatus(sc, book, acc)
+		return sc, book, acc, nil
+	}
+	http.NotFound(w, r)
+	return nil, nil, nil, nil
+}
+
+// handleSavingsAccount is one savings account: its balance and the form to
+// update it, its returns and its holdings.
+func (a *App) handleSavingsAccount(w http.ResponseWriter, r *http.Request) error {
+	base, err := a.base(w, r, "savings", "Savings")
+	if err != nil {
+		return err
+	}
+	sc, book, acc, err := a.savingsAccount(w, r, base)
+	if sc == nil {
+		return err
+	}
+	base.Title = sc.Name
+	// Sent with the page so the panel shows them as it opens, rather
+	// than growing once they've been fetched.
+	vals, err := a.Accounts.Valuations(sc.ID)
+	if err != nil {
+		return err
+	}
+	sort.SliceStable(vals, func(i, j int) bool {
+		return vals[i].Date+vals[i].CreatedAt > vals[j].Date+vals[j].CreatedAt
+	})
+	sc.Vals = vals
+	sc.Diffs = valuationDiffs(acc, vals, sc.Type, base.Currency)
+	sc.Returns = returnsOf(acc, base.Currency, base.PeriodFrom, base.PeriodTo, base.PeriodLabel, book.Today)
+	sc.Holdings = holdingsOf(book, acc, base.Currency)
+	if sc.Payments, err = a.savingsPayments(sc.ID, base); err != nil {
+		return err
+	}
+	// The transaction editor offers these, as on Transactions.
+	cards, err := a.accountCards(nil)
+	if err != nil {
+		return err
+	}
+	return a.Render.Render(w, "savings_account", struct {
+		*viewBase
+		A        *savingsCard
+		Accounts []*accountCard
+	}{base, sc, cards})
+}
+
+// savingsPayments are a savings account's dividends, interest and fees in
+// the selected period: the Transactions page leaves them out.
+type savingsPayments struct {
+	Rows   []*repos.DisplayRow
+	Total  string
+	Class  string // pos or neg
+	Period string
+}
+
+func (a *App) savingsPayments(accountID string, base *viewBase) (*savingsPayments, error) {
+	rows, err := a.Repos.Transactions.DisplayRows(repos.ListFilter{
+		AccountID: accountID, Type: core.TypeReturn, From: base.PeriodFrom, To: base.PeriodTo,
+	}, accountID)
+	if err != nil {
+		return nil, err
+	}
+	var total int64
+	for _, r := range rows {
+		total += r.Rep.AmountMinor
+	}
+	return &savingsPayments{Rows: rows, Total: money.FormatSigned(total, base.Currency),
+		Class: signClass(total), Period: base.PeriodLabel}, nil
+}
+
+// balanceAge says how old an account's latest recorded balance is. One
+// past its reminder interval says it's out of date; otherwise an account
+// whose only balance is its opening one says when it opened.
+func balanceAge(st ledger.Status) string {
+	if st.DaysSince < 0 {
+		return "No balance yet"
+	}
+	if st.Due {
+		return "Balance " + ageSpan(st.DaysSince) + " out of date"
+	}
+	verb := "Updated"
+	if st.Opened {
+		verb = "Opened"
+	}
+	switch st.DaysSince {
+	case 0:
+		return verb + " today"
+	case 1:
+		return verb + " yesterday"
+	}
+	return verb + " " + ageSpan(st.DaysSince) + " ago"
+}
+
+// ageSpan is a number of days in words: "30 days", "3 months", "2 years".
+func ageSpan(days int) string {
+	switch {
+	case days == 1:
+		return "1 day"
+	case days < 60:
+		return fmt.Sprintf("%d days", days)
+	case days < 730:
+		return fmt.Sprintf("%d months", days/30)
+	}
+	return fmt.Sprintf("%d years", days/365)
 }
 
 func (a *App) handleImport(w http.ResponseWriter, r *http.Request) error {
@@ -858,7 +1004,7 @@ func (a *App) historyData(base *viewBase, filter string, show int, timeline bool
 	txCount := int64(0)
 	cards := []*accountCard{}
 	series := ""
-	reconStatus, reconLabel, reconHint := "", "", ""
+	var recon reconReport
 	if timeline {
 		var minDate any
 		_ = a.DB.QueryRow(`SELECT MIN(date) FROM transactions WHERE deleted_at IS NULL`).Scan(&minDate)
@@ -884,7 +1030,7 @@ func (a *App) historyData(base *viewBase, filter string, show int, timeline bool
 			return nil, err
 		}
 		series = seriesJSON(labels, values)
-		reconStatus, reconLabel, reconHint = a.reconcileSummary(a.Clock.Today())
+		recon = a.reconcile(context.Background(), a.Clock.Today())
 	}
 	importAccounts, err := a.Accounts.List(nil)
 	if err != nil {
@@ -932,125 +1078,107 @@ func (a *App) historyData(base *viewBase, filter string, show int, timeline bool
 
 	data := struct {
 		*viewBase
-		AuditFilter     string
-		Months          []string
-		LatestDate      string
-		LatestBalance   int64
-		TxCountToDate   int64
-		Accounts        []*accountCard
-		Series          string
-		Blocks          []auditBlock
-		OlderHref       string
-		ImportAccounts  []*core.Account
-		ReconcileStatus string
-		ReconcileLabel  string
-		ReconcileHint   string
+		AuditFilter    string
+		Months         []string
+		LatestDate     string
+		LatestBalance  int64
+		TxCountToDate  int64
+		Accounts       []*accountCard
+		Series         string
+		Blocks         []auditBlock
+		OlderHref      string
+		ImportAccounts []*core.Account
+		Recon          reconReport
 	}{
 		viewBase: base, AuditFilter: filter, Months: months,
 		LatestDate: a.Clock.Today(), LatestBalance: latestBalance,
 		TxCountToDate: txCount, Accounts: cards,
-		Series:          series,
-		Blocks:          blocks,
-		OlderHref:       older,
-		ImportAccounts:  importAccounts,
-		ReconcileStatus: reconStatus, ReconcileLabel: reconLabel, ReconcileHint: reconHint,
+		Series:         series,
+		Blocks:         blocks,
+		OlderHref:      older,
+		ImportAccounts: importAccounts,
+		Recon:          recon,
 	}
 	return data, nil
 }
 
-// reconcileSummary checks each account's latest recorded balance on or
-// before date against what its transactions say it should be. A debit or
-// credit account that disagrees has a missing, duplicate or wrong
-// transaction. A savings account's deposits arrive as linked transfers, so
-// what's left of its change since its last value is returns or money from
-// outside; that's reported, but it's not a divergence.
-func (a *App) reconcileSummary(date string) (string, string, string) {
-	const unverifiedHint = "No statement balances recorded yet."
-	rows, err := a.DB.Query(`SELECT v.id, v.account_id, v.value_minor, v.date, acc.name, acc.type, acc.currency,
-			COALESCE(acc.opening_balance_date, ''),
-			EXISTS (SELECT 1 FROM valuations e WHERE e.account_id = v.account_id AND e.deleted_at IS NULL
-				AND e.id <> v.id AND (e.date < v.date OR (e.date = v.date AND e.created_at < v.created_at)))
-		FROM valuations v JOIN accounts acc ON acc.id = v.account_id
-		WHERE v.deleted_at IS NULL AND acc.deleted_at IS NULL AND v.date <= ?
-			AND v.id = (SELECT l.id FROM valuations l WHERE l.account_id = v.account_id AND l.deleted_at IS NULL
-				AND l.date <= ? ORDER BY l.date DESC, l.created_at DESC LIMIT 1)
-		ORDER BY acc.name`, date, date)
-	if err != nil {
-		return "unverified", "Unverified", unverifiedHint
-	}
-	type checked struct {
-		id, accountID, date, name, typ, currency, openingDate string
-		value                                                 int64
-		hasEarlier                                            bool
-	}
-	var all []checked
-	for rows.Next() {
-		var c checked
-		if err := rows.Scan(&c.id, &c.accountID, &c.value, &c.date, &c.name, &c.typ, &c.currency, &c.openingDate, &c.hasEarlier); err != nil {
-			rows.Close()
-			return "unverified", "Unverified", unverifiedHint
-		}
-		all = append(all, c)
-	}
-	rows.Close()
-	var diverged, matched, growth []string
-	for _, c := range all {
-		if c.currency == "" {
-			c.currency = a.Settings.Get().Currency
-		}
-		expected, err := balances.Expected(a.DB.DB, c.accountID, c.date, c.id)
-		if err != nil {
-			continue
-		}
-		drift := c.value - expected
-		if c.typ == core.AccountSavings {
-			// A first value with nothing before it to compare against is the
-			// starting point, not growth.
-			if drift != 0 && (c.hasEarlier || (c.openingDate != "" && c.openingDate <= c.date)) {
-				growth = append(growth, fmt.Sprintf("%s: %s from returns or outside money up to %s.", c.name, money.FormatSigned(drift, c.currency), longDate(c.date)))
-			}
-			continue
-		}
-		if drift != 0 {
-			if drift < 0 {
-				drift = -drift
-			}
-			diverged = append(diverged, fmt.Sprintf("%s's balance on %s is %s out from its transactions", c.name, longDate(c.date), money.Format(drift, c.currency)))
-		} else {
-			matched = append(matched, c.name)
-		}
-	}
-	note := strings.Join(growth, " ")
-	withNote := func(hint string) string {
-		if note == "" {
-			return hint
-		}
-		return hint + " " + note
-	}
-	switch {
-	case len(diverged) > 0:
-		label := "1 divergence"
-		if len(diverged) > 1 {
-			label = fmt.Sprintf("%d divergences", len(diverged))
-		}
-		return "diverged", label, withNote(strings.Join(diverged, "; ") + ". Look for a missing, duplicate or wrong transaction.")
-	case len(matched) > 0:
-		return "verified", "In sync", withNote(joinNames(matched) + " match their statements.")
-	default:
-		if note != "" {
-			return "unverified", "Unverified", unverifiedHint + " " + note
-		}
-		return "unverified", "Unverified", unverifiedHint
-	}
+// reconReport checks each current and credit account's latest recorded
+// balance on or before a date against what its transactions say it should
+// be: one that disagrees has a missing, duplicate or wrong transaction.
+// (Savings accounts are expected to differ, by their returns: the Savings
+// page shows those, from the same ledger checks.)
+type reconReport struct {
+	Status   string     `json:"status"` // verified, diverged or unverified
+	Label    string     `json:"label"`
+	Hint     string     `json:"hint"`
+	Accounts []reconRow `json:"accounts"`
 }
 
-// longDate turns 2026-11-05 into 5 Nov 2026.
-func longDate(iso string) string {
-	t, err := time.Parse("2006-01-02", iso)
+type reconRow struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Color    string `json:"color"`
+	Currency string `json:"currency"`
+	// The latest recorded balance on or before the date; "" when none.
+	Date     string `json:"date,omitempty"`
+	Value    int64  `json:"value_minor"`
+	Expected int64  `json:"expected_minor"`
+	Diff     int64  `json:"diff_minor"`
+	// Start: the account's first balance, with no opening balance before
+	// it, so nothing to check it against.
+	Start bool `json:"start,omitempty"`
+}
+
+func (a *App) reconcile(ctx context.Context, date string) reconReport {
+	rep := reconReport{Status: "unverified", Label: "Unverified", Hint: "No statement balances recorded yet.", Accounts: []reconRow{}}
+	book, err := a.book(ctx)
 	if err != nil {
-		return iso
+		return rep
 	}
-	return t.Format("2 Jan 2006")
+	rows, err := a.DB.QueryContext(ctx, `SELECT id, name, COALESCE(color, ''), COALESCE(currency, '') FROM accounts
+		WHERE deleted_at IS NULL AND type <> 'savings' ORDER BY CASE type WHEN 'debit' THEN 0 ELSE 1 END, created_at, id`)
+	if err != nil {
+		return rep
+	}
+	defer rows.Close()
+	var diverged, matched []string
+	for rows.Next() {
+		var r reconRow
+		if err := rows.Scan(&r.ID, &r.Name, &r.Color, &r.Currency); err != nil {
+			return rep
+		}
+		if r.Currency == "" {
+			r.Currency = a.Settings.Get().Currency
+		}
+		if acc := book.Account(r.ID); acc != nil {
+			if c, ok := acc.CheckOn(date); ok {
+				r.Date, r.Value, r.Expected, r.Diff, r.Start = c.Date, c.Value, c.Expected(), c.Diff, c.Start
+				switch {
+				case c.Start:
+				case c.Diff != 0:
+					diverged = append(diverged, r.Name)
+				default:
+					matched = append(matched, r.Name)
+				}
+			}
+		}
+		rep.Accounts = append(rep.Accounts, r)
+	}
+	switch checked := len(diverged) + len(matched); {
+	case len(diverged) == 1:
+		rep.Status, rep.Label = "diverged", "1 divergence"
+		rep.Hint = diverged[0] + " differs from its transactions. Look for a missing, duplicate or wrong transaction."
+	case len(diverged) > 1:
+		rep.Status, rep.Label = "diverged", fmt.Sprintf("%d divergences", len(diverged))
+		rep.Hint = joinNames(diverged) + " differ from their transactions. Look for a missing, duplicate or wrong transaction."
+	case checked == len(rep.Accounts) && checked > 0:
+		rep.Status, rep.Label = "verified", "In sync"
+		rep.Hint = "Every current and credit account matches its statement."
+	case checked > 0:
+		rep.Status, rep.Label = "verified", "In sync"
+		rep.Hint = fmt.Sprintf("%d of %d current and credit accounts match their statements.", checked, len(rep.Accounts))
+	}
+	return rep
 }
 
 // joinNames lists names as "A", "A and B" or "A, B and C".
@@ -1071,6 +1199,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	cards = byType(cards)
 	s := a.Settings.Get()
 	aiSet, err := loadAISetup(a.Repos.AIConfig)
 	if err != nil {
@@ -1093,6 +1222,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) error {
 		AIProviders    []aiProviderView
 		AIQueriesModel string // "provider:model", or "" for the default
 		AICatModel     string
+		AIDocModel     string
 		SetupDone      bool
 		Passkeys       *passkeySettings
 		About          aboutView
@@ -1100,6 +1230,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) error {
 		viewBase: base, Categories: cats, Accounts: cards, Archives: archives, About: a.about(),
 		AIProviders: aiSet.views(), SetupDone: s.SetupCompleted,
 		AIQueriesModel: aiSet.pickerValue(modelRoleQueries), AICatModel: aiSet.pickerValue(modelRoleCategorisation),
+		AIDocModel: aiSet.docPickerValue(),
 	}
 	if a.Cfg.AuthMode == "password" {
 		if data.Passkeys, err = a.passkeySettings(r); err != nil {
@@ -1354,7 +1485,7 @@ func widgetCardHTML(w *widgets.Widget) string {
 		}
 	default:
 		typ := w.Type
-		if typ != "pie" && typ != "line" && typ != "bar" {
+		if typ != "pie" && typ != "line" && typ != "bar" && typ != "progress" && typ != "percent_bar" {
 			typ = "bar"
 		}
 		if typ == "pie" {

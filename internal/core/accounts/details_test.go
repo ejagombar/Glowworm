@@ -51,3 +51,45 @@ func TestAnEditKeepsTheBankDetailsItDoesNotSend(t *testing.T) {
 		t.Fatalf("after clearing the sort code: %q, want %q", got, want)
 	}
 }
+
+// Only a savings account has a tax wrapper, and only an ISA is flexible:
+// changing either away clears what no longer applies. One not sent stays.
+func TestWrapperAndFlexible(t *testing.T) {
+	f := newFixture(t)
+	yes := true
+	wrap := func(id string) (w string, flex bool) {
+		t.Helper()
+		if err := f.s.DB.QueryRow(`SELECT wrapper, flexible FROM accounts WHERE id = ?`, id).Scan(&w, &flex); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	a, err := f.s.Create(Input{Name: "ISA", Type: "savings", Currency: "GBP", Wrapper: strp("isa"), Flexible: &yes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, flex := wrap(a.ID); w != "isa" || !flex {
+		t.Fatalf("created as %q %v", w, flex)
+	}
+	if _, err := f.s.Update(a.ID, Input{Name: "My ISA", Type: "savings"}); err != nil {
+		t.Fatal(err)
+	}
+	if w, flex := wrap(a.ID); w != "isa" || !flex {
+		t.Fatalf("after a rename: %q %v", w, flex)
+	}
+	if _, err := f.s.Update(a.ID, Input{Name: "My ISA", Type: "savings", Wrapper: strp("lisa")}); err != nil {
+		t.Fatal(err)
+	}
+	if w, flex := wrap(a.ID); w != "lisa" || flex {
+		t.Fatalf("as a Lifetime ISA: %q %v", w, flex)
+	}
+	if _, err := f.s.Update(a.ID, Input{Name: "My ISA", Type: "debit"}); err != nil {
+		t.Fatal(err)
+	}
+	if w, flex := wrap(a.ID); w != "" || flex {
+		t.Fatalf("as a debit account: %q %v", w, flex)
+	}
+	if _, err := f.s.Create(Input{Name: "Odd", Type: "savings", Currency: "GBP", Wrapper: strp("offshore")}); err == nil {
+		t.Error("an unknown wrapper was accepted")
+	}
+}

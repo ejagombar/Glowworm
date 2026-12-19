@@ -8,6 +8,7 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core"
 	"github.com/ejagombar/Glowworm/internal/core/audit"
 	"github.com/ejagombar/Glowworm/internal/store/repos"
+	"github.com/ejagombar/Glowworm/internal/util"
 )
 
 // expect refuses to delete or bring back a record that isn't as the entry
@@ -37,7 +38,7 @@ var accountFields = []field{
 	{"name", "name"}, {"type", "type"}, {"color", "colour"}, {"currency", "currency"},
 	{"opening_balance_minor", "opening balance"}, {"opening_balance_date", "opening balance date"},
 	{"notes", "notes"}, {"account_number", "account number"}, {"sort_code", "sort code"},
-	{"iban", "IBAN"}, {"bic", "BIC"},
+	{"iban", "IBAN"}, {"bic", "BIC"}, {"wrapper", "tax wrapper"}, {"flexible", "flexible ISA"},
 }
 
 var categoryFields = []field{{"name", "name"}, {"color", "colour"}, {"type", "type"}, {"description", "description"}}
@@ -100,6 +101,7 @@ func (x *Executor) applyAccountUpdate(tx *sql.Tx, id string, from, to map[string
 		"name": a.Name, "type": a.Type, "color": a.Color, "currency": a.Currency,
 		"opening_balance_minor": a.OpeningBalanceMinor, "opening_balance_date": a.OpeningBalanceDate,
 		"notes": a.Notes, "account_number": a.AccountNumber, "sort_code": a.SortCode, "iban": a.IBAN, "bic": a.BIC,
+		"wrapper": a.Wrapper, "flexible": a.Flexible,
 	}, from, to)
 	for k, v := range set {
 		switch k {
@@ -125,6 +127,10 @@ func (x *Executor) applyAccountUpdate(tx *sql.Tx, id string, from, to map[string
 			a.IBAN = str(v)
 		case "bic":
 			a.BIC = str(v)
+		case "wrapper":
+			a.Wrapper = str(v)
+		case "flexible":
+			a.Flexible = v == true
 		}
 	}
 	if len(set) > 0 {
@@ -228,6 +234,23 @@ func (x *Executor) restoreCategory(tx *sql.Tx, id string, before map[string]any)
 		c.Type = core.CategorySpend
 	}
 	return x.Categories.CreateWithID(tx, c)
+}
+
+// setLive removes or brings back a soft-deleted row of table (a recorded
+// holding or price).
+func setLive(tx *sql.Tx, table, what, id string, live bool) error {
+	if id == "" {
+		return fmt.Errorf("auditexec: no %s id in payload", what)
+	}
+	if err := expect(tx, table, what, id, !live); err != nil {
+		return err
+	}
+	var stamp any
+	if !live {
+		stamp = util.NowStr()
+	}
+	_, err := tx.Exec(`UPDATE `+table+` SET deleted_at = ? WHERE id = ?`, stamp, id)
+	return err
 }
 
 // setValuation removes or brings back a dated account value.

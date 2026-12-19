@@ -29,6 +29,8 @@ func (p *Policy) Evaluate(action, state string) Capabilities {
 	case strings.HasPrefix(action, "account."):
 		c.Reason = "manage it from Settings → Accounts"
 	case strings.HasPrefix(action, "valuation."),
+		action == "holding.recorded" || action == "price.recorded",
+		strings.HasPrefix(action, "holding_event."), action == "dividend.linked",
 		strings.HasPrefix(action, "category."),
 		strings.HasPrefix(action, "transaction."),
 		action == "transfer.linked" || action == "transfer.unlink",

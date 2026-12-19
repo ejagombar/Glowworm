@@ -5,15 +5,16 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ejagombar/Glowworm/internal/ai"
 	"github.com/ejagombar/Glowworm/internal/backup"
 	"github.com/ejagombar/Glowworm/internal/firstrun"
 )
 
-func (a *App) setProviders(cat, queries ai.Provider) {
-	a.Cat.Provider = cat
-	a.Imports.Provider = cat
-	a.Query.Provider = queries
+func (a *App) setProviders(c aiClients) {
+	a.Cat.Provider = c.cat
+	a.Imports.Provider = c.cat
+	a.Imports.DocProvider = c.docs
+	a.Imports.DocReadsPDF = c.docsReadPDF
+	a.Query.Provider = c.queries
 }
 
 func (a *App) confirmOwner(r *http.Request, password string) error {

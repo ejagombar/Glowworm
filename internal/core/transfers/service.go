@@ -269,6 +269,9 @@ func (s *Service) Link(txID, counterpartID, actor string) (*core.Transfer, error
 	if a.AccountID == b.AccountID {
 		return nil, &ValidationError{Message: "Transfers link two different accounts"}
 	}
+	if a.Type == core.TypeReturn || b.Type == core.TypeReturn {
+		return nil, &ValidationError{Message: "Dividends, interest and fees aren't transfers"}
+	}
 	src, dst := a, b
 	if src.AmountMinor > 0 {
 		src, dst = dst, src

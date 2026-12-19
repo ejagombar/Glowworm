@@ -1,0 +1,12 @@
+{{/* A savings account's returns in the selected period
+     (server/savings_returns.go): the account's page shows it, and swaps in a
+     fresh copy from /api/v1/savings/status after a balance changes. */}}
+{{define "savings-returns"}}{{if .Rows}}
+<table class="savings-returns-table">
+  <caption>{{.Period}}</caption>
+  <tbody>{{range .Rows}}
+    <tr{{if .Total}} class="total"{{end}}><th scope="row"{{if .Title}} title="{{.Title}}"{{end}}>{{.Label}}</th>{{range .Cells}}<td class="num {{.Class}}">{{.Text}}</td>{{end}}</tr>{{end}}
+  </tbody>
+</table>{{end}}
+{{with .Note}}<p class="savings-returns-pending muted">{{.}}</p>{{end}}
+{{end}}

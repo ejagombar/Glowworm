@@ -58,6 +58,7 @@ type agentWidgetSpec struct {
 type agentAction struct {
 	Action  string            `json:"action"`
 	SQL     string            `json:"sql"`
+	Name    string            `json:"name"` // read_reference
 	Text    string            `json:"text"`
 	Widgets []agentWidgetSpec `json:"widgets"`
 }
@@ -164,14 +165,25 @@ with a query.
 DATABASE (SQLite). Tables you may query:
 - transactions(id, date TEXT 'YYYY-MM-DD', description, merchant, amount_minor INTEGER
   [negative = expense, positive = income, in minor units e.g. pence], type TEXT
-  'expense'|'income'|'transfer', category_id, account_id, currency, deleted_at)
+  'expense'|'income'|'transfer'|'return', kind TEXT 'dividend'|'interest'|'fee'|''
+  (type 'return' is a savings or investment account's dividend, interest or
+  fee, which kind says: not spending or income, never a transfer, no
+  category; kind is '' for ordinary transactions), instrument_id (the investment a dividend came from),
+  category_id, account_id, currency, deleted_at)
   IMPORTANT: merchant is the GROUP the transaction belongs to by one of the
   user's grouping rules (see GROUPING), and is NULL for most transactions —
   the payee is in description. Group and label payees by
   COALESCE(NULLIF(merchant,''), description); when the user names a
   merchant/payee/shop, match that expression, never merchant alone.
 - categories(id, name)
-- accounts(id, name, type TEXT 'debit'|'credit'|'savings', opening_balance_minor, opening_balance_date, deleted_at)
+- accounts(id, name, type TEXT 'debit'|'credit'|'savings', wrapper TEXT, flexible INTEGER 0|1,
+  opening_balance_minor, opening_balance_date, deleted_at): wrapper is a
+  savings account's tax wrapper as the user set it: 'isa' (cash or stocks
+  and shares), 'lisa' (Lifetime ISA), 'junior_isa', 'pension' (personal
+  pension or SIPP), 'workplace_pension', or '' for none (a general
+  investment account, or not set). flexible = 1 marks a flexible ISA.
+  Pick ISAs and pensions by wrapper (join account_id = accounts.id), not
+  by name.
 - group_rules(id, group_name, match TEXT 'is'|'contains', text, created_at, deleted_at)
 - valuations(id, account_id, date TEXT 'YYYY-MM-DD', value_minor, created_at, deleted_at):
   an account's balance on a date, recorded by the user (a savings account's
@@ -182,7 +194,8 @@ DATABASE (SQLite). Tables you may query:
 - account_periods(grain TEXT 'day'|'week'|'month'|'year', period, start_date,
   end_date, account_id, account, account_type, currency, opening_minor,
   closing_minor, deposits_minor, withdrawals_minor, income_minor, spend_minor,
-  growth_minor): worked out by the app, not stored. One row per account per
+  growth_minor, dividends_minor, interest_minor, fees_minor): worked out by
+  the app, not stored. One row per account per
   period at every grain, from the account's start to today with no gaps
   (period is labelled like TIME SERIES buckets: the day, the Monday of the
   week, YYYY-MM, YYYY). opening/closing are the balance at the period's
@@ -190,20 +203,89 @@ DATABASE (SQLite). Tables you may query:
   THIS over computing balances from transactions and valuations yourself.
   deposits/withdrawals = transfers in/out (money the user moved, both
   positive); income and spend are net of refunds; growth = the change no
-  transaction explains (interest and returns, from recorded balances).
-  closing = opening + deposits - withdrawals + income - spend + growth.
+  transaction explains (market growth, and interest or dividends not
+  imported, from recorded balances); a savings account's is spread evenly
+  over the days between its recorded balances, other accounts' falls on
+  the day a balance is recorded. dividends, interest and fees are the
+  account's returns (type 'return'), apart from income and spend.
+  closing = opening + deposits - withdrawals + income - spend
+  + dividends + interest - fees + growth.
   Pick one grain (WHERE grain = :grain to follow the chart, or a fixed
   one such as 'month' or 'year'). Balances add up across accounts per
   period (SUM(closing_minor) GROUP BY period); flows add up over periods.
-  Savings: paid in = deposits - withdrawals; returns = income + growth.
+  Savings: returns = dividends + interest - fees + growth; paid in = the rest
+  of the change (deposits - withdrawals + income - spend).
+  Dividends, interest or fees over time: SUM(dividends_minor) etc. from
+  here (every period is present, so months with none show as 0), not
+  from transactions.
   Filter dates with start_date/end_date (e.g. end_date >= :from AND
   start_date <= :to), not period, so the filter is applied early.
 - account_status(account_id, account, account_type, currency, balance_minor,
   last_valued, days_since, reminder_days, due):
   worked out by the app. Each account's balance now, the date of its latest
-  recorded balance and how many days ago that was (NULL if never), the
+  recorded balance (for savings, the opening balance counts) and how many
+  days ago that was (NULL if never), the
   reminder interval that applies (0 = none) and due = 1 when the balance is
   older than that and needs updating.
+- holdings(account_id, account, currency, instrument_id, instrument, isin,
+  ticker, quantity REAL, cost_minor, value_minor, price, price_date,
+  gain_minor, dividends_minor, since, dividends_12m_minor): worked out by
+  the app. The
+  investments each savings account holds today (stocks, ETFs, funds):
+  quantity in units, cost at average cost (NULL if unknown), value at the
+  latest price (NULL with no price), price per unit in the account's
+  currency and its date, gain = value - cost, dividends = dividends it paid
+  into the account, since = its first buy or recorded holding,
+  dividends_12m_minor = dividends it paid in the last 365 days. A holding's
+  value is part of its account's balance, not added to it: the account's
+  cash (not invested) = account_status.balance_minor - SUM(value_minor) of
+  its holdings, so an account split by investment adds a "Cash" row for
+  it. Dividend yield =
+  dividends_12m_minor / value_minor; yield on cost = dividends_12m_minor /
+  cost_minor.
+- account_performance(account_id, account, currency, start_date, end_date,
+  opening_minor, closing_minor, paid_in_minor, returns_minor, rate REAL,
+  annual_rate REAL): worked out by the app. Each savings account's return
+  over a span: opening/closing = its balance before the span and at its
+  end, paid_in = money put in less taken out, returns = closing - opening -
+  paid_in (growth, dividends and interest, less fees). rate = the
+  money-weighted return over the span (money paid in late counts for less
+  of it, so deposits never look like returns), annual_rate = that as a
+  yearly rate (NULL when nothing was invested). THE SPAN IS CHOSEN BY THE
+  WHERE CLAUSE: start_date >= X AND end_date <= Y (or = either way) makes
+  every row cover X..Y, clamped to the account's start and today, which
+  start_date/end_date then show; with no condition, each account's whole
+  life. Use :from/:to to follow the view period. One span per query: for
+  several (each year), UNION ALL one SELECT per span. Show rate for one
+  period and annual_rate to compare periods or accounts; an annual_rate
+  over a few weeks is not meaningful.
+- holding_performance(account_id, account, currency, instrument_id,
+  instrument, isin, ticker, start_date, end_date, opening_minor,
+  closing_minor, paid_in_minor, dividends_minor, returns_minor, rate,
+  annual_rate): the same per investment in each savings account, its span
+  chosen the same way: paid_in = buys less sells, dividends = its
+  dividends paid out to the account (part of its return), returns =
+  closing - opening - paid_in + dividends. Values, returns and rates are
+  NULL with no price at an end; paid_in and returns are NULL for a holding
+  recorded without its cost. Investments held at any point in the span.
+- uk_rules(tax_year TEXT '2026/27', start_date, end_date, rule, amount_minor,
+  rate REAL, description): UK allowances and rates by tax year (6 April to
+  5 April), from the app's reference data: isa_allowance, lisa_allowance,
+  lisa_bonus_rate, pension_annual_allowance, pension_mpaa,
+  dividend_allowance, cgt_annual_exempt, personal_allowance and more
+  (SELECT DISTINCT rule, description to see them). Read the uk-savings
+  notes (REFERENCES) before using it. In widgets, pick the current tax
+  year with date('now') BETWEEN start_date AND end_date, NEVER a fixed
+  tax_year or dates, so the widget moves on each 6 April.
+- instruments(id, name, isin, ticker): the investments.
+- holding_events(id, account_id, instrument_id, date, type TEXT
+  'buy'|'sell'|'holding', quantity INTEGER [units x 100000000], amount_minor
+  [positive: what a buy cost or a sell raised; a holding's is its cost],
+  price, source, deleted_at): buys and sells from
+  imports, and holdings the user recorded ('holding' sets the quantity on
+  that date). Prefer the holdings table.
+- instrument_prices(id, instrument_id, date, price TEXT, currency, deleted_at):
+  prices the user recorded.
 Rules: ignore rows with deleted_at NOT NULL. "Spend" = SUM(-amount_minor) over type='expense'
 (transfers are never spend or income). Leave type='transfer' rows (moves between the
 user's own accounts) out of every figure, list and chart unless the question explicitly
@@ -277,6 +359,16 @@ statement. Each widget is:
   its own period ("this month", "in 2025", "last 6 months") write that range
   in SQL relative to date('now'), e.g. t.date >= date('now','start of month'),
   so it stays correct over time. Never hard-code today's dates.
+- Titles and captions name the period the way the SQL works it out: "this
+  tax year", "this year", "this month", "last 12 months" — never the year
+  or dates it happens to be today ("ISA allowance used this tax year", NOT
+  "ISA allowance used 2026/27"); the app refuses a title or caption with a
+  year the SQL doesn't contain. Don't put figures from the data in them
+  either ("against the ISA allowance", NOT "against the £20,000 allowance").
+- Widgets are pinned and refresh as data is added: every figure from the
+  user's data must come from the tables in the widget's SQL, even when it is
+  0 or NULL today. NEVER write a figure you found (0 AS paid_in, 120000 AS
+  value) into a widget's SQL.
 - Guard divisions: CASE WHEN x > 0 THEN y * 1.0 / x END (NULL shows as "—").
 - Result shape by type:
     number: one row; the first column is the value. caption is a short
@@ -376,6 +468,19 @@ EXAMPLE FINAL (spending split by category over time — stacked bars):
     "sql":"SELECT CASE :grain WHEN 'day' THEN t.date WHEN 'week' THEN date(t.date, 'weekday 0', '-6 days') ELSE strftime('%Y-%m', t.date) END AS period, COALESCE(c.name, 'Uncategorised') AS category, SUM(-t.amount_minor) AS spend FROM transactions t LEFT JOIN categories c ON c.id = t.category_id WHERE t.deleted_at IS NULL AND t.type = 'expense' AND t.date BETWEEN :from AND :to GROUP BY 1, 2 ORDER BY 1, 3 DESC",
     "columns":{"period":{"format":"text"},"category":{"format":"text"},"spend":{"label":"Spend","format":"money"}},"caption":"Spend per period by category, refunds netted off"}]}
 
+PERCENT BAR WIDGET — {"type":"percent_bar"}: ONE bar split into parts of
+a whole, with a key giving each part's value and share. Rows: label, value,
+optionally a total (the whole the bar stands for, the same on every row;
+what the parts don't use shows as "Left", more shows as "Over"), and
+optionally a colour ('#rrggbb'). Without a total the bar is the parts'
+sum. Use it for shares of a whole (savings by account, holdings by value)
+and for an allowance or limit shared out (the ISA allowance used by each
+ISA, with the allowance as the total). At most 12 rows. Format the value
+column (the total shares it). Example: ISA allowance used this tax year
+(a flexible ISA's withdrawals can be paid back in) →
+  "sql":"SELECT p.account, CASE WHEN MAX(a.flexible) = 1 THEN MAX(0, SUM(p.deposits_minor) - SUM(p.withdrawals_minor)) ELSE SUM(p.deposits_minor) END AS paid_in, y.amount_minor AS allowance FROM account_periods p JOIN accounts a ON a.id = p.account_id JOIN uk_rules y ON y.rule = 'isa_allowance' AND date('now') BETWEEN y.start_date AND y.end_date WHERE p.grain = 'day' AND p.start_date BETWEEN y.start_date AND y.end_date AND a.wrapper IN ('isa', 'lisa') GROUP BY p.account",
+  "columns":{"paid_in":{"format":"money"}}
+
 PROGRESS WIDGET — {"type":"progress"}: one bar per row showing a value
 against a target. Rows: label, value, target, and optionally a colour
 ('#rrggbb'). Use it for savings targets, budgets and limits; the target
@@ -426,7 +531,7 @@ EXAMPLE FINAL (total savings, monthly, projected two years on):
 EXAMPLE FINAL (paid in vs returns per year — stacked bars):
   {"action":"final","text":"Paid in and returns on savings for each year.",
    "widgets":[{"type":"bar","title":"Savings: paid in vs returns","stacked":true,
-    "sql":"SELECT period, SUM(deposits_minor - withdrawals_minor) AS paid_in, SUM(income_minor + growth_minor) AS returns FROM account_periods WHERE grain = 'year' AND account_type = 'savings' GROUP BY period ORDER BY period",
+    "sql":"SELECT period, SUM(closing_minor - opening_minor - (dividends_minor + interest_minor - fees_minor + growth_minor)) AS paid_in, SUM(dividends_minor + interest_minor - fees_minor + growth_minor) AS returns FROM account_periods WHERE grain = 'year' AND account_type = 'savings' GROUP BY period ORDER BY period",
     "columns":{"period":{"format":"text"},"paid_in":{"label":"Paid in","format":"money"},"returns":{"label":"Returns","format":"money"}},
     "caption":"Net money paid in, and interest and growth, per year"}]}
 
@@ -539,6 +644,11 @@ valuation widget, which they record with one press:
   the account to that balance (for a debit or credit account, checked
   against its transactions) — never claim it is done.
 
+REFERENCES — notes on rules the data can't say, read on demand with
+{"action":"read_reference","name":"..."} (reading one doesn't use up a
+query). Read the one that fits before answering:
+{{REFERENCES}}
+
 PROTOCOL — every reply is ONE JSON object, no prose outside it:
 1. To fetch data: {"action":"run_query","sql":"SELECT ..."}
    - If a query errors, fix it and retry; if it returns 0 rows, do not conclude
@@ -554,7 +664,8 @@ PROTOCOL — every reply is ONE JSON object, no prose outside it:
    - "text": short, factual, impersonal. Quote amounts in major units:
      amount_minor / 100, so 11200 is £112.00 and 12840 is £128.40. Reference the numbers you actually found; never invent figures.
    - "widgets": 0-3 live query widgets as described under WIDGETS ARE LIVE
-     QUERIES, type one of number, bar, line, pie, table, transactions, text;
+     QUERIES, type one of number, bar, line, pie, table, progress,
+     percent_bar, transactions, text;
      or the group_rule / group_rules widgets under GROUPING (these have no sql),
      or a change or link_transfers widget under CHANGES, or a valuation
      widget under BALANCES.
@@ -567,7 +678,7 @@ Prefer at most 3 queries (range/coverage checks don't count).
 Resolve ambiguity yourself from the catalog; do not ask the user questions
 unless truly impossible. Never say there is no financial data without having
 run at least one query over the data's actual date coverage.`)
-	return b.String()
+	return strings.Replace(b.String(), "{{REFERENCES}}", referenceList(), 1)
 }
 
 func joinOrNone(list []string) string {
@@ -597,6 +708,10 @@ func (s *Service) askAgent(question string, history []Turn, win *TimeWindow, onS
 		first = block + "\n" + historyGuide + "\n\nQUESTION: " + question
 		capability = "query_agent_ctx" // logged apart, to compare token use
 	}
+	notes, noted := notesFor(question)
+	if notes != "" {
+		first = notes + first
+	}
 	msgs := []ai.ChatMessage{{Role: "user", Content: first}}
 	var callStart time.Time
 	logCall := func(usage *ai.Usage, err error) {
@@ -611,6 +726,11 @@ func (s *Service) askAgent(question string, history []Turn, win *TimeWindow, onS
 	}
 	if len(history) > 0 {
 		emit(fmt.Sprintf("Used %d earlier question%s as context", len(history), plural(len(history))))
+	}
+	read := map[string]bool{}
+	for _, n := range noted {
+		read[n] = true
+		emit("Read the " + n + " notes")
 	}
 	invalidFeedback := `Invalid reply. Respond with ONE JSON object only: {"action":"run_query","sql":"SELECT ..."} to run a query, or {"action":"final","text":"...","widgets":[]} to answer.`
 	emptyFinalFeedback := `Your final action had no content: "text" must be non-empty, or at least one valid widget must be present. Reply with the final JSON again.`
@@ -666,6 +786,20 @@ func (s *Service) askAgent(question string, history []Turn, win *TimeWindow, onS
 			var resultJSON []byte
 			resultJSON, _ = json.Marshal(res)
 			msgs = append(msgs, ai.ChatMessage{Role: "user", Content: "TOOL RESULT: " + truncateChars(string(resultJSON), agentMaxTranscript)})
+		case "read_reference":
+			msgs = append(msgs, ai.ChatMessage{Role: "assistant", Content: resp})
+			text, rerr := readReference(act.Name)
+			if rerr != nil {
+				msgs = append(msgs, ai.ChatMessage{Role: "user", Content: "TOOL RESULT: error: " + rerr.Error()})
+				continue
+			}
+			if !read[act.Name] {
+				// Reading a note once doesn't use up a query.
+				read[act.Name] = true
+				round--
+			}
+			emit("Read the " + act.Name + " notes")
+			msgs = append(msgs, ai.ChatMessage{Role: "user", Content: "TOOL RESULT:\n" + text})
 		case "final":
 			lenient := widgetRetries >= agentWidgetRetries
 			ans, problems, ferr := s.finishAgent(act, steps, emit, win, lenient)
@@ -837,6 +971,9 @@ func (s *Service) buildWidgets(specs []agentWidgetSpec, win *TimeWindow) ([]*wid
 		w, res, err := s.runSpec(spec, typ, win)
 		if err == nil {
 			err = checkSpec(spec, typ, res)
+		}
+		if err == nil {
+			err = labelsFollowSQL(title, spec.Caption, spec.SQL)
 		}
 		if err != nil {
 			problems = append(problems, name+": "+err.Error())

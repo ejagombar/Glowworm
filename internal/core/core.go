@@ -14,6 +14,19 @@ const (
 	TypeExpense  = "expense"
 	TypeIncome   = "income"
 	TypeTransfer = "transfer"
+	// TypeReturn is a savings or investment account's dividend, interest
+	// or fee (its Kind says which): not spending or income, never paid
+	// between accounts, and without a category.
+	TypeReturn = "return"
+)
+
+// Transaction kinds (Transaction.Kind). Dividends and interest are income,
+// fees spending; a savings account's returns are made of them and the
+// growth its recorded balances show.
+const (
+	KindDividend = "dividend"
+	KindInterest = "interest"
+	KindFee      = "fee"
 )
 
 const (
@@ -50,6 +63,22 @@ var Palette = []string{
 	"#2f7fb0", "#7a58b8", "#2e9d8f", "#6b7280",
 }
 
+// Wrappers are the tax wrappers a savings account can be in (accounts.wrapper).
+var Wrappers = []string{"isa", "lisa", "junior_isa", "pension", "workplace_pension"}
+
+// ValidWrapper is whether w is a wrapper an account can have ("" for none).
+func ValidWrapper(w string) bool {
+	if w == "" {
+		return true
+	}
+	for _, x := range Wrappers {
+		if x == w {
+			return true
+		}
+	}
+	return false
+}
+
 type Account struct {
 	ID                  string  `json:"id"`
 	Name                string  `json:"name"`
@@ -63,6 +92,8 @@ type Account struct {
 	IBAN                string  `json:"-"`
 	BIC                 string  `json:"-"`
 	Notes               string  `json:"notes"`
+	Wrapper             string  `json:"wrapper"`  // a savings account's tax wrapper (Wrappers), or ""
+	Flexible            bool    `json:"flexible"` // an ISA whose withdrawals can be paid back in the tax year
 	CreatedAt           string  `json:"created_at"`
 	UpdatedAt           string  `json:"updated_at"`
 	DeletedAt           *string `json:"-"`
@@ -121,12 +152,18 @@ type Transaction struct {
 	ImportBatchID      *string  `json:"import_batch_id"`
 	// OriginalAmountMinor/OriginalCurrency: the amount actually paid when it
 	// wasn't in the account's currency (signed like AmountMinor).
-	OriginalAmountMinor *int64  `json:"original_amount_minor,omitempty"`
-	OriginalCurrency    string  `json:"original_currency,omitempty"`
-	DedupeHash          string  `json:"-"`
-	CreatedAt           string  `json:"created_at"`
-	UpdatedAt           string  `json:"updated_at"`
-	DeletedAt           *string `json:"-"`
+	OriginalAmountMinor *int64 `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string `json:"original_currency,omitempty"`
+	// Kind is what the transaction is beyond its type, read from a
+	// statement's activity type: KindDividend, KindInterest, KindFee or ""
+	// for an ordinary one.
+	Kind string `json:"kind,omitempty"`
+	// InstrumentID is the investment a dividend came from.
+	InstrumentID *string `json:"instrument_id,omitempty"`
+	DedupeHash   string  `json:"-"`
+	CreatedAt    string  `json:"created_at"`
+	UpdatedAt    string  `json:"updated_at"`
+	DeletedAt    *string `json:"-"`
 
 	Category        *Category `json:"category,omitempty"`
 	Account         *Account  `json:"account,omitempty"`
@@ -262,4 +299,17 @@ func (t *Transaction) RecurringLabel() string {
 		return *t.RecurringKey
 	}
 	return ""
+}
+
+// KindLabel is how a return's kind reads where a category would.
+func KindLabel(kind string) string {
+	switch kind {
+	case KindDividend:
+		return "Dividend"
+	case KindInterest:
+		return "Interest"
+	case KindFee:
+		return "Fee"
+	}
+	return "Return"
 }

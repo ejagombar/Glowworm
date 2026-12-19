@@ -42,25 +42,17 @@ func (a *App) apiImportPreviewDate(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func (a *App) apiImportAIDetect(w http.ResponseWriter, r *http.Request) error {
-	batchID := r.PathValue("id")
-	batch, err := a.Imports.Get(batchID)
-	if err != nil {
-		return err
-	}
-	data, err := a.importFileBytes(batchID)
-	if err != nil {
-		return err
-	}
-	b, err := a.Imports.AIDetect(batchID, data, batch.Filename)
-	if err != nil {
-		if serviceError(w, err) {
-			return nil
+// apiImportPDFStream reads a PDF import's statements, reporting each PDF as
+// it's read, and ends with "pdf_complete" once the rows are staged (or the
+// import has failed: the page fetches the batch either way).
+func (a *App) apiImportPDFStream(w http.ResponseWriter, r *http.Request) {
+	a.streamCategorise(w, r, func(ctx context.Context, id string, emit func(imports.Progress)) error {
+		if _, err := a.Imports.ExtractPDFs(ctx, id, emit); err != nil {
+			return err
 		}
-		return err
-	}
-	writeJSON(w, b)
-	return nil
+		emit(imports.Progress{Phase: "pdf_complete"})
+		return nil
+	})
 }
 
 func (a *App) apiImportCategoriseStream(w http.ResponseWriter, r *http.Request) {

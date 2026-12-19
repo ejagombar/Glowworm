@@ -20,6 +20,7 @@ import (
 	"github.com/ejagombar/Glowworm/internal/core/categories"
 	"github.com/ejagombar/Glowworm/internal/core/changes"
 	"github.com/ejagombar/Glowworm/internal/core/grouping"
+	"github.com/ejagombar/Glowworm/internal/core/holdings"
 	"github.com/ejagombar/Glowworm/internal/core/imports"
 	"github.com/ejagombar/Glowworm/internal/core/notify"
 	"github.com/ejagombar/Glowworm/internal/core/setup"
@@ -108,6 +109,11 @@ func serviceError(w http.ResponseWriter, err error) bool {
 		apiError(w, http.StatusBadRequest, "validation_failed", ge.Message)
 		return true
 	}
+	var he *holdings.ValidationError
+	if errors.As(err, &he) {
+		apiError(w, http.StatusBadRequest, "validation_failed", he.Message)
+		return true
+	}
 	var ie *imports.ValidationError
 	if errors.As(err, &ie) {
 		apiError(w, http.StatusBadRequest, "validation_failed", ie.Message)
@@ -163,6 +169,11 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/accounts/{id}/valuations", j(a.apiValuationsList))
 	mux.HandleFunc("POST /api/v1/accounts/{id}/valuations", j(a.apiValuationCreate))
 	mux.HandleFunc("DELETE /api/v1/accounts/{id}/valuations/{vid}", j(a.apiValuationDelete))
+	mux.HandleFunc("GET /api/v1/savings/status", j(a.apiSavingsStatus))
+	mux.HandleFunc("POST /api/v1/accounts/{id}/holdings", j(a.apiHoldingRecord))
+	mux.HandleFunc("POST /api/v1/accounts/{id}/instruments/{iid}/prices", j(a.apiPriceRecord))
+	mux.HandleFunc("PATCH /api/v1/accounts/{id}/holding-events/{eid}", j(a.apiHoldingEventUpdate))
+	mux.HandleFunc("DELETE /api/v1/accounts/{id}/holding-events/{eid}", j(a.apiHoldingEventDelete))
 
 	mux.HandleFunc("GET /api/v1/transactions", j(a.apiTransactionsList))
 	mux.HandleFunc("POST /api/v1/transactions", j(a.apiTransactionCreate))
@@ -194,8 +205,8 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/imports", j(a.apiImportUpload))
 	mux.HandleFunc("GET /api/v1/imports/{id}", j(a.apiImportGet))
 	mux.HandleFunc("POST /api/v1/imports/{id}/schema", j(a.apiImportApplySchema))
-	mux.HandleFunc("POST /api/v1/imports/{id}/schema/ai-detect", j(a.apiImportAIDetect))
 	mux.HandleFunc("POST /api/v1/imports/preview-date", j(a.apiImportPreviewDate))
+	mux.HandleFunc("GET /api/v1/imports/{id}/pdf/stream", a.apiImportPDFStream)
 	mux.HandleFunc("GET /api/v1/imports/{id}/categorise/stream", a.apiImportCategoriseStream)
 	mux.HandleFunc("GET /api/v1/imports/{id}/categorise/ai/stream", a.apiImportCategoriseAIStream)
 	mux.HandleFunc("GET /api/v1/imports/{id}/review", j(a.apiImportReview))
@@ -206,6 +217,8 @@ func (a *App) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/imports/{id}", j(a.apiImportEdit))
 
 	mux.HandleFunc("POST /api/v1/transactions/{id}/link", j(a.apiTransferLink))
+	mux.HandleFunc("PUT /api/v1/transactions/{id}/investment", j(a.apiDividendLink))
+	mux.HandleFunc("GET /api/v1/instruments", j(a.apiInstruments))
 	mux.HandleFunc("POST /api/v1/transactions/{id}/unlink", j(a.apiTransferUnlink))
 	mux.HandleFunc("GET /api/v1/transactions/{id}/transfer-suggestions", j(a.apiTransferSuggestions))
 	mux.HandleFunc("POST /api/v1/transfers/detect", j(a.apiTransferDetect))
@@ -306,11 +319,21 @@ func (a *App) apiAccountDelete(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) apiValuationsList(w http.ResponseWriter, r *http.Request) error {
-	vals, err := a.Accounts.Valuations(r.PathValue("id"))
+	id := r.PathValue("id")
+	vals, err := a.Accounts.Valuations(id)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, map[string]any{"items": vals})
+	acct, err := a.Accounts.Get(id)
+	if err != nil {
+		return err
+	}
+	book, err := a.book(r.Context())
+	if err != nil {
+		return err
+	}
+	diffs := valuationDiffs(book.Account(id), vals, acct.Type, a.Settings.Get().Currency)
+	writeJSON(w, map[string]any{"items": vals, "diffs": diffs})
 	return nil
 }
 
@@ -617,21 +640,46 @@ func (a *App) apiImportUpload(w http.ResponseWriter, r *http.Request) error {
 		}
 		return nil
 	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
+	var files []imports.NamedFile
+	if r.MultipartForm != nil {
+		for _, fh := range r.MultipartForm.File["file"] {
+			f, err := fh.Open()
+			if err != nil {
+				return err
+			}
+			data, err := io.ReadAll(f)
+			_ = f.Close()
+			if err != nil {
+				return err
+			}
+			files = append(files, imports.NamedFile{Name: fh.Filename, Data: data})
+		}
+	}
+	if len(files) == 0 {
 		apiError(w, http.StatusBadRequest, "validation_failed", "No file provided")
 		return nil
-	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(file)
-	if err != nil {
-		return err
 	}
 	var accountID *string
 	if v := r.FormValue("account_id"); v != "" {
 		accountID = &v
 	}
-	batch, err := a.Imports.Upload(header.Filename, data, accountID)
+	// PDFs are read by the AI, one or several to an import (UploadPDFs);
+	// other files go one at a time.
+	allPDF := true
+	for _, f := range files {
+		allPDF = allPDF && importer.Sniff(f.Name, f.Data) == importer.KindPDF
+	}
+	var batch *imports.Batch
+	var err error
+	switch {
+	case allPDF:
+		batch, err = a.Imports.UploadPDFs(files, accountID)
+	case len(files) > 1:
+		apiError(w, http.StatusBadRequest, "validation_failed", "Only PDFs can be imported several at once. Import other files one at a time.")
+		return nil
+	default:
+		batch, err = a.Imports.Upload(files[0].Name, files[0].Data, accountID)
+	}
 	if errors.Is(err, imports.ErrDuplicateFile) {
 		apiError(w, http.StatusConflict, "duplicate_file", "This exact file was already imported.")
 		return nil
@@ -698,6 +746,7 @@ func (a *App) apiImportReview(w http.ResponseWriter, r *http.Request) error {
 		"batch": batch, "rows": rows,
 		"confident": confident, "needs_review": needsReview, "duplicates": duplicates,
 		"ai_available": a.Imports.AIAvailable(),
+		"investments":  a.instrumentNames(),
 	})
 	return nil
 }
@@ -905,11 +954,10 @@ func (a *App) apiSnapshot(w http.ResponseWriter, r *http.Request) error {
 	}
 	var txCount int64
 	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM transactions WHERE deleted_at IS NULL AND date <= ?`, date).Scan(&txCount)
-	status, label, hint := a.reconcileSummary(date)
 	writeJSON(w, map[string]any{
 		"date": date, "accounts": items, "total_minor": total,
 		"currency": a.Settings.Get().Currency, "tx_count": txCount,
-		"reconciled": map[string]any{"status": status, "label": label, "hint": hint},
+		"reconciled": a.reconcile(r.Context(), date),
 	})
 	return nil
 }

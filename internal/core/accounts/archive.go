@@ -18,6 +18,30 @@ type snapshot struct {
 	Transfers    []snapTransfer    `json:"transfers"`
 	SchemaIDs    []string          `json:"schema_ids,omitempty"`
 	Categories   []snapCategory    `json:"categories"`
+	// Added with holdings; archives made before them have neither.
+	Holdings    []snapHolding    `json:"holdings,omitempty"`
+	Instruments []snapInstrument `json:"instruments,omitempty"`
+}
+
+type snapHolding struct {
+	ID            string  `json:"id"`
+	InstrumentID  string  `json:"instrument_id"`
+	Date          string  `json:"date"`
+	Type          string  `json:"type"`
+	Quantity      int64   `json:"quantity"`
+	AmountMinor   *int64  `json:"amount_minor,omitempty"`
+	Price         string  `json:"price,omitempty"`
+	Source        string  `json:"source"`
+	ImportBatchID *string `json:"import_batch_id,omitempty"`
+	DedupeHash    string  `json:"dedupe_hash,omitempty"`
+	CreatedAt     string  `json:"created_at"`
+}
+
+type snapInstrument struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	ISIN   string `json:"isin,omitempty"`
+	Ticker string `json:"ticker,omitempty"`
 }
 
 type snapAccount struct {
@@ -33,8 +57,11 @@ type snapAccount struct {
 	IBAN                string `json:"iban,omitempty"`
 	BIC                 string `json:"bic,omitempty"`
 	Notes               string `json:"notes,omitempty"`
-	CreatedAt           string `json:"created_at"`
-	UpdatedAt           string `json:"updated_at"`
+	// Archives from before these leave them out: no wrapper, not flexible.
+	Wrapper   string `json:"wrapper,omitempty"`
+	Flexible  bool   `json:"flexible,omitempty"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 type snapValuation struct {
@@ -64,6 +91,8 @@ type snapTransaction struct {
 	RecurringKey       *string  `json:"recurring_key,omitempty"`
 	TransferID         *string  `json:"transfer_id,omitempty"`
 	ImportBatchID      *string  `json:"import_batch_id,omitempty"`
+	Kind               string   `json:"kind,omitempty"`
+	InstrumentID       *string  `json:"instrument_id,omitempty"`
 	DedupeHash         string   `json:"dedupe_hash"`
 	CreatedAt          string   `json:"created_at"`
 	UpdatedAt          string   `json:"updated_at"`
@@ -114,10 +143,10 @@ func buildSnapshot(q querier, id string) (*snapshot, error) {
 	a := &ab.Account
 	var openDate sql.NullString
 	err := q.QueryRow(`SELECT id, name, type, color, currency, opening_balance_minor, opening_balance_date,
-		account_number, sort_code, iban, bic, notes, created_at, updated_at
+		account_number, sort_code, iban, bic, notes, wrapper, flexible, created_at, updated_at
 		FROM accounts WHERE id = ? AND deleted_at IS NULL`, id).
 		Scan(&a.ID, &a.Name, &a.Type, &a.Color, &a.Currency, &a.OpeningBalanceMinor, &openDate,
-			&a.AccountNumber, &a.SortCode, &a.IBAN, &a.BIC, &a.Notes, &a.CreatedAt, &a.UpdatedAt)
+			&a.AccountNumber, &a.SortCode, &a.IBAN, &a.BIC, &a.Notes, &a.Wrapper, &a.Flexible, &a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -144,23 +173,23 @@ func buildSnapshot(q querier, id string) (*snapshot, error) {
 
 	rows, err = q.Query(`SELECT id, date, description, merchant, amount_minor, currency, type, category_id,
 		category_source, category_confidence, source_text, destination_text, recurring_key, transfer_id,
-		import_batch_id, dedupe_hash, created_at, updated_at
+		import_batch_id, dedupe_hash, created_at, updated_at, kind, instrument_id
 		FROM transactions WHERE account_id = ? AND deleted_at IS NULL ORDER BY date, created_at`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var t snapTransaction
-		var merchant, catID, recKey, transferID, batchID sql.NullString
+		var merchant, catID, recKey, transferID, batchID, instrumentID sql.NullString
 		var conf sql.NullFloat64
 		if err := rows.Scan(&t.ID, &t.Date, &t.Description, &merchant, &t.AmountMinor, &t.Currency, &t.Type, &catID,
 			&t.CategorySource, &conf, &t.SourceText, &t.DestinationText, &recKey, &transferID,
-			&batchID, &t.DedupeHash, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			&batchID, &t.DedupeHash, &t.CreatedAt, &t.UpdatedAt, &t.Kind, &instrumentID); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		t.Merchant, t.CategoryID, t.RecurringKey = optStr(merchant), optStr(catID), optStr(recKey)
-		t.TransferID, t.ImportBatchID = optStr(transferID), optStr(batchID)
+		t.TransferID, t.ImportBatchID, t.InstrumentID = optStr(transferID), optStr(batchID), optStr(instrumentID)
 		if conf.Valid {
 			t.CategoryConfidence = &conf.Float64
 		}
@@ -202,6 +231,9 @@ func buildSnapshot(q querier, id string) (*snapshot, error) {
 		ab.SchemaIDs = append(ab.SchemaIDs, sid)
 	}
 	rows.Close()
+	if err := snapHoldings(q, id, ab); err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	for _, t := range ab.Transactions {
 		if t.CategoryID == nil || seen[*t.CategoryID] {
@@ -287,6 +319,7 @@ func purgeAccount(tx *sql.Tx, id string) error {
 		`UPDATE import_staging SET duplicate_of = NULL WHERE duplicate_of IN (` + legs + `)`,
 		`DELETE FROM transactions WHERE account_id = ?`,
 		`DELETE FROM valuations WHERE account_id = ?`,
+		`DELETE FROM holding_events WHERE account_id = ?`,
 		`UPDATE import_batches SET account_id = NULL WHERE account_id = ?`,
 		`UPDATE import_schemas SET account_id = NULL WHERE account_id = ?`,
 		`DELETE FROM accounts WHERE id = ?`,
@@ -371,10 +404,10 @@ func (s *Service) RestoreArchive(archiveID string) (*RestoredAccount, error) {
 		res.CategoriesCreated = created
 		now := util.NowStr()
 		if _, err := tx.Exec(`INSERT INTO accounts (id, name, type, color, currency, opening_balance_minor,
-			opening_balance_date, account_number, sort_code, iban, bic, notes, created_at, updated_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			opening_balance_date, account_number, sort_code, iban, bic, notes, wrapper, flexible, created_at, updated_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			a.ID, a.Name, a.Type, a.Color, a.Currency, a.OpeningBalanceMinor, nullIfEmpty(a.OpeningBalanceDate),
-			a.AccountNumber, a.SortCode, a.IBAN, a.BIC, a.Notes, a.CreatedAt, now); err != nil {
+			a.AccountNumber, a.SortCode, a.IBAN, a.BIC, a.Notes, wrapperIfValid(a.Wrapper, a.Type), a.Flexible, a.CreatedAt, now); err != nil {
 			return err
 		}
 		for _, v := range snap.Valuations {
@@ -387,6 +420,9 @@ func (s *Service) RestoreArchive(archiveID string) (*RestoredAccount, error) {
 				drift, v.CreatedAt, now); err != nil {
 				return err
 			}
+		}
+		if err := restoreHoldings(tx, a.ID, snap, now); err != nil {
+			return err
 		}
 		txIDs := map[string]string{}
 		for _, t := range snap.Transactions {
@@ -404,11 +440,11 @@ func (s *Service) RestoreArchive(archiveID string) (*RestoredAccount, error) {
 			}
 			if _, err := tx.Exec(`INSERT INTO transactions (id, account_id, date, description, merchant, amount_minor,
 				currency, type, category_id, category_source, category_confidence, source_text, destination_text,
-				recurring_key, transfer_id, import_batch_id, dedupe_hash, created_at, updated_at)
-				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)`,
+				recurring_key, transfer_id, import_batch_id, dedupe_hash, created_at, updated_at, kind, instrument_id)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?)`,
 				id, a.ID, t.Date, t.Description, ptrVal(t.Merchant), t.AmountMinor, t.Currency, t.Type,
 				catID, t.CategorySource, conf, t.SourceText, t.DestinationText,
-				ptrVal(t.RecurringKey), ptrVal(t.ImportBatchID), t.DedupeHash, t.CreatedAt, now); err != nil {
+				ptrVal(t.RecurringKey), ptrVal(t.ImportBatchID), t.DedupeHash, t.CreatedAt, now, t.Kind, ptrVal(t.InstrumentID)); err != nil {
 				return err
 			}
 		}
@@ -442,8 +478,9 @@ func (s *Service) RestoreArchive(archiveID string) (*RestoredAccount, error) {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE import_batches SET account_id = ? WHERE account_id IS NULL
-			AND id IN (SELECT DISTINCT import_batch_id FROM transactions WHERE account_id = ? AND import_batch_id IS NOT NULL)`,
-			a.ID, a.ID); err != nil {
+			AND id IN (SELECT import_batch_id FROM transactions WHERE account_id = ? AND import_batch_id IS NOT NULL
+				UNION SELECT import_batch_id FROM holding_events WHERE account_id = ? AND import_batch_id IS NOT NULL)`,
+			a.ID, a.ID, a.ID); err != nil {
 			return err
 		}
 		for _, sid := range snap.SchemaIDs {
@@ -567,4 +604,13 @@ func plural(n int, word string) string {
 		return fmt.Sprintf("1 %s", word)
 	}
 	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// wrapperIfValid is an archived account's wrapper, or none when it isn't
+// one this build knows or the account isn't a savings account.
+func wrapperIfValid(w, typ string) string {
+	if typ != core.AccountSavings || !core.ValidWrapper(w) {
+		return ""
+	}
+	return w
 }

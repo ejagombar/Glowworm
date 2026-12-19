@@ -87,6 +87,10 @@ type Input struct {
 	BIC                 *string `json:"bic"`
 	Notes               *string `json:"notes"`
 	Color               string  `json:"color"`
+	// A savings account's tax wrapper (core.Wrappers, "" for none) and
+	// whether an ISA is flexible: kept as they are when not sent.
+	Wrapper  *string `json:"wrapper"`
+	Flexible *bool   `json:"flexible"`
 }
 
 // sent sets dst to a value the input carries, and leaves it alone otherwise.
@@ -103,6 +107,17 @@ func (in *Input) details(a *core.Account) {
 	sent(&a.IBAN, in.IBAN)
 	sent(&a.BIC, in.BIC)
 	sent(&a.Notes, in.Notes)
+	sent(&a.Wrapper, in.Wrapper)
+	if in.Flexible != nil {
+		a.Flexible = *in.Flexible
+	}
+	// Only a savings account is in a wrapper, and only an ISA is flexible.
+	if a.Type != core.AccountSavings {
+		a.Wrapper = ""
+	}
+	if a.Wrapper != "isa" {
+		a.Flexible = false
+	}
 }
 
 func (in *Input) Validate() error {
@@ -118,6 +133,9 @@ func (in *Input) Validate() error {
 	if in.Color != "" && !core.ValidColor(in.Color) {
 		return &ValidationError{Message: "Colour must be a hex code like #2e9d8f"}
 	}
+	if in.Wrapper != nil && !core.ValidWrapper(strings.TrimSpace(*in.Wrapper)) {
+		return &ValidationError{Message: "Tax wrapper must be an ISA, Lifetime ISA, Junior ISA, pension, workplace pension or none"}
+	}
 	return nil
 }
 
@@ -129,6 +147,7 @@ func accountSnapshot(a *core.Account) map[string]any {
 		// The bank details too, or undoing an edit couldn't put them back.
 		// Snapshots stay in the database and are never shown.
 		"account_number": a.AccountNumber, "sort_code": a.SortCode, "iban": a.IBAN, "bic": a.BIC,
+		"wrapper": a.Wrapper, "flexible": a.Flexible,
 	}
 }
 
@@ -200,7 +219,7 @@ func (s *Service) Update(id string, in Input) (*core.Account, error) {
 		}
 		after := accountSnapshot(a)
 		diff := []audit.DiffLine{}
-		for _, k := range []string{"name", "type", "currency", "opening_balance_minor", "opening_balance_date"} {
+		for _, k := range []string{"name", "type", "currency", "opening_balance_minor", "opening_balance_date", "wrapper", "flexible"} {
 			bv, av := fmt.Sprint(before[k]), fmt.Sprint(after[k])
 			if bv != av {
 				diff = append(diff, audit.DiffLine{Line: "− " + k + ": " + bv, Cls: "diff-del"},
