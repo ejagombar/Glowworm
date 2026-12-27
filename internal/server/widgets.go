@@ -68,6 +68,28 @@ func defaultSpanRows(t string) int {
 	}
 }
 
+type LayoutStyle struct {
+	ShowLine bool `json:"show_line"`
+	Weight   int  `json:"weight"`
+	FontSize int  `json:"font_size"`
+}
+
+// Older sections and dividers stored {} and relied on the stylesheet.
+func (w WidgetView) LayoutStyle() LayoutStyle {
+	var style LayoutStyle
+	if json.Unmarshal([]byte(w.DataJSON), &style) != nil {
+		style = LayoutStyle{}
+	}
+	style.ShowLine = w.Type == "divider" || style.ShowLine
+	if style.Weight < 1 || style.Weight > 10 {
+		style.Weight = 1
+	}
+	if style.FontSize < 12 || style.FontSize > 48 {
+		style.FontSize = 17
+	}
+	return style
+}
+
 type WidgetView struct {
 	ID            string        `json:"id"`
 	Type          string        `json:"type"`

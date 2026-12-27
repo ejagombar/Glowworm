@@ -1024,6 +1024,15 @@ const WIDGET_CONVERSIONS = {
   transactions: ["transactions", "table"],
 };
 
+function syncLayoutFields() {
+  const layout = !document.getElementById("wLayoutRow").hidden;
+  const mode = document.getElementById("wLayout").value;
+  document.getElementById("wTitleRow").hidden = layout && mode === "divider";
+  document.getElementById("wFontRow").hidden = !layout || mode === "divider";
+  document.getElementById("wWeightRow").hidden = !layout || mode === "section";
+}
+
+let popupObserver;
 function openDrawer(id) {
   const card = document.querySelector(`[data-widget-id="${id}"]`);
   if (!card) return;
@@ -1050,14 +1059,41 @@ function openDrawer(id) {
     sel.appendChild(opt);
   }
   sel.value = typ;
-  // A section title only has its title to set.
+  document.getElementById("wLayoutRow").hidden = !isLayoutCard(card);
+  if (isLayoutCard(card)) {
+    document.getElementById("wLayout").value = typ === "divider" ? typ : editingData.show_line ? "both" : "section";
+    document.getElementById("wFont").value = editingData.font_size || 17;
+    document.getElementById("wWeight").value = editingData.weight || 1;
+    if (typ === "divider" && card.dataset.widgetTitle === "Divider") document.getElementById("wTitle").value = "";
+  }
+  syncLayoutFields();
   document.getElementById("wTypeRow").hidden = isLayoutCard(card);
   document.getElementById("wShowKey").checked = !(state.editingPlan ? state.editingPlan.hide_key : editingData.hide_key);
   fillProjectionFields(state.editingPlan && state.editingPlan.project);
   state.editingFormat = (() => { try { return JSON.parse(card.dataset.widgetData || "{}").format || "money"; } catch (e) { return "money"; } })();
   fillTargetFields(state.editingPlan && state.editingPlan.targets);
   syncProjectionFields();
+  const popup = !!card.closest("#pinnedGrid");
+  drawer.classList.toggle("widget-popup", popup);
+  document.getElementById("drawerBackdrop").classList.toggle("popup-backdrop", popup);
   drawer.hidden = false;
+  drawer.querySelector(".drawer-body").scrollTop = 0;
+  if (popup) {
+    const button = card.querySelector('[data-action="edit-widget"]');
+    const position = () => {
+      const rect = button.getBoundingClientRect();
+      const x = rect.right + 8 + drawer.offsetWidth <= innerWidth - 12
+        ? rect.right + 8 : rect.left - drawer.offsetWidth - 8;
+      const y = x < 12 ? rect.bottom + 8 : rect.top;
+      drawer.style.left = Math.max(12, Math.min(x, innerWidth - drawer.offsetWidth - 12)) + "px";
+      drawer.style.top = Math.max(12, Math.min(y, innerHeight - drawer.offsetHeight - 12)) + "px";
+    };
+    popupObserver = new ResizeObserver(position);
+    popupObserver.observe(drawer);
+    popupObserver.observe(document.documentElement);
+    position();
+    document.getElementById(isLayoutCard(card) ? "wLayout" : "wTitle").focus({ preventScroll: true });
+  }
   document.getElementById("drawerBackdrop").hidden = false;
   requestAnimationFrame(() => {
     drawer.classList.add("show");
@@ -1191,7 +1227,15 @@ function closeDrawer() {
   const d = document.getElementById("widgetDrawer"), b = document.getElementById("drawerBackdrop");
   if (!d || !b) return;
   d.classList.remove("show"); b.classList.remove("show");
-  setTimeout(() => { d.hidden = true; b.hidden = true; }, 220);
+  if (popupObserver) {
+    popupObserver.disconnect();
+    popupObserver = null;
+    d.style.left = d.style.top = "";
+    d.hidden = b.hidden = true;
+    document.querySelector(`[data-widget-id="${state.editingId}"] [data-action="edit-widget"]`)?.focus({ preventScroll: true });
+  } else {
+    setTimeout(() => { if (!state.editingId) d.hidden = b.hidden = true; }, 220);
+  }
   state.editingId = null;
 }
 
@@ -1224,22 +1268,21 @@ function setEditMode(on) {
     hint.textContent = on ? "Drag onto a widget to swap, or onto a title or divider to move · drag the edges to resize" : "";
     hint.hidden = !on;
   }
-  ["pinnedAddSection", "pinnedAddDivider"].forEach((x) => {
-    const b = document.getElementById(x);
-    if (b) b.hidden = !on;
-  });
+  const add = document.getElementById("pinnedAddSection");
+  if (add) add.hidden = !on;
 }
 
 // Section titles and dividers split the dashboard into parts, each its own
 // grid (see groupPinned in the server), so widgets pack only within a part.
 const isLayoutCard = (card) => card.classList.contains("dash-layout");
 
-function layoutCardHTML(id, type, title) {
+function layoutCardHTML(id, title) {
+  const type = "section";
   return `<article class="dash-layout layout-${type}" data-widget-id="${esc(id)}" data-widget-type="${type}" data-widget-title="${esc(title)}"`
     + ` data-widget-col="12" data-widget-rows="1" data-pinned-id="${esc(id)}" data-widget-data="{}">`
-    + (type === "section" ? `<h2 class="widget-title">${esc(title)}</h2>` : "<hr />")
+    + `<h2 class="widget-title">${esc(title)}</h2>`
     + `<div class="widget-actions">`
-    + (type === "section" ? `<button class="widget-btn" data-action="edit-widget" title="Rename"><svg class="icon"><use href="#i-settings"/></svg></button>` : "")
+    + `<button class="widget-btn" data-action="edit-widget" title="Section settings"><svg class="icon"><use href="#i-settings"/></svg></button>`
     + `<button class="widget-btn" data-action="toggle-pin" title="Remove"><svg class="icon"><use href="#i-close"/></svg></button></div></article>`;
 }
 
@@ -1267,8 +1310,8 @@ function regroupPinned() {
   board.replaceChildren(...parts);
 }
 
-function addLayoutItem(type) {
-  const title = type === "section" ? "New section" : "Divider";
+function addLayoutItem() {
+  const title = "New section", type = "section";
   fetch("/api/v1/widgets/pinned", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
@@ -1276,17 +1319,13 @@ function addLayoutItem(type) {
   }).then((r) => jsonOk(r)).then((out) => {
     const board = document.getElementById("pinnedGrid");
     const tpl = document.createElement("template");
-    tpl.innerHTML = layoutCardHTML(out.id, type, title);
+    tpl.innerHTML = layoutCardHTML(out.id, title);
     const card = tpl.content.firstElementChild;
     // It goes at the top, under the buttons that added it, to drag into place.
     board.prepend(card);
     regroupPinned();
     persistWidgets(pinnedOrder());
-    if (type === "section") {
-      openDrawer(out.id);
-      const t = document.getElementById("wTitle");
-      if (t) { t.focus(); t.select(); }
-    }
+    openDrawer(out.id);
   }).catch((e) => toast(e.message || "Could not add it"));
 }
 
@@ -1996,6 +2035,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-action='close-drawer']").forEach((b) => b.addEventListener("click", closeDrawer));
   const wApply = document.getElementById("wApply");
   if (wApply) {
+    document.getElementById("wLayout").addEventListener("change", syncLayoutFields);
     document.getElementById("wProjMethod")?.addEventListener("change", syncProjectionFields);
     document.getElementById("wTargetAdd")?.addEventListener("click", () => {
       document.getElementById("wTargetList").insertAdjacentHTML("beforeend", targetRowHTML({}));
@@ -2011,7 +2051,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const id = state.editingId;
       const card = document.querySelector(`[data-widget-id="${id}"]`);
       if (!card) { closeDrawer(); return; }
-      const newType = document.getElementById("wType").value;
+      const mode = isLayoutCard(card) ? document.getElementById("wLayout").value : "";
+      const newType = mode ? (mode === "both" ? "section" : mode) : document.getElementById("wType").value;
       const newTitle = document.getElementById("wTitle").value.trim() || card.dataset.widgetTitle;
       const wasPinned = !!card.dataset.pinnedId;
       let data = card.dataset.widgetData ? JSON.parse(card.dataset.widgetData) : null;
@@ -2024,6 +2065,19 @@ document.addEventListener("DOMContentLoaded", () => {
         card.dataset.widgetTitle = newTitle;
         card.dataset.widgetData = JSON.stringify(data || {});
         if (plan) card.dataset.widgetPlan = JSON.stringify(plan);
+        if (mode) {
+          card.classList.toggle("layout-section", newType === "section");
+          card.classList.toggle("layout-divider", newType === "divider");
+          card.style.setProperty("--heading-size", data.font_size + "px");
+          card.style.setProperty("--rule-weight", data.weight + "px");
+          card.querySelector("hr")?.remove();
+          card.querySelector(".widget-title")?.remove();
+          if (mode !== "section") card.prepend(document.createElement("hr"));
+          if (mode === "divider") return;
+          const heading = document.createElement("h2");
+          heading.className = "widget-title";
+          card.prepend(heading);
+        }
         card.querySelector(".widget-title").textContent = newTitle;
         const body = card.querySelector(".widget-body");
         if (body) body.innerHTML = widgetBodyHTML({ type: newType, data: data || {} });
@@ -2047,6 +2101,18 @@ document.addEventListener("DOMContentLoaded", () => {
           closeDrawer();
         }).catch(() => toast("Could not update widget"));
       };
+
+      if (mode) {
+        const font = document.getElementById("wFont");
+        const weight = document.getElementById("wWeight");
+        if (mode !== "divider" && !font.reportValidity()) return;
+        if (mode !== "section" && !weight.reportValidity()) return;
+        data = { ...data, show_line: mode === "both",
+          font_size: font.validity.valid ? font.valueAsNumber : 17,
+          weight: weight.validity.valid ? weight.valueAsNumber : 1 };
+        save();
+        return;
+      }
 
       // A widget with a saved query is run again with its new settings, so
       // the card shows exactly what the dashboard will.
@@ -2152,8 +2218,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const pinnedEditBtn = document.getElementById("pinnedEditBtn");
   if (pinnedEditBtn) {
     pinnedEditBtn.addEventListener("click", () => setEditMode(!state.editMode));
-    document.getElementById("pinnedAddSection")?.addEventListener("click", () => addLayoutItem("section"));
-    document.getElementById("pinnedAddDivider")?.addEventListener("click", () => addLayoutItem("divider"));
+    document.getElementById("pinnedAddSection")?.addEventListener("click", addLayoutItem);
     let move = null, resize = null;
 
     document.addEventListener("pointerdown", (e) => {

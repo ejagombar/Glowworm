@@ -122,6 +122,16 @@ func TestDashboardSections(t *testing.T) {
 	if !inOrder || gridA == gridB {
 		t.Errorf("parts out of order: title %d, grid %d, A %d, divider %d, grid %d, B %d", title, gridA, noteA, rule, gridB, noteB)
 	}
+	at(`--heading-size: 17px; --rule-weight: 1px`)
+	at(`<hr />`)
+	body := `{"title":"Accounts","type":"section","data":{"show_line":true,"weight":4,"font_size":24}}`
+	if rec := c.do("PATCH", "/api/v1/widgets/pinned/"+d1, "application/json", body); rec.Code != 200 {
+		t.Fatalf("style divider: %d %s", rec.Code, rec.Body)
+	}
+	page = c.do("GET", "/", "", "").Body.String()
+	board = page[strings.Index(page, `id="pinnedGrid"`):]
+	at(`--heading-size: 24px; --rule-weight: 4px`)
+	at(`<h2 class="widget-title">Accounts</h2><hr />`)
 }
 
 // A table's columns of figures are right-aligned, not just its last.

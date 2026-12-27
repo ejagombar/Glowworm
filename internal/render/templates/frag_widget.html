@@ -3,12 +3,13 @@
 {{end}}
 
 {{/* A section title or divider between parts of the dashboard. */}}
-{{define "pinned-layout"}}
+{{define "pinned-layout"}}{{$style := .LayoutStyle}}
 <article class="dash-layout layout-{{.Type}}" data-widget-id="{{.ID}}" data-widget-type="{{.Type}}" data-widget-title="{{.Title}}"
-  data-widget-col="12" data-widget-rows="1" data-pinned-id="{{.ID}}" data-widget-data="{}">
-  {{if eq .Type "section"}}<h2 class="widget-title">{{.Title}}</h2>{{else}}<hr />{{end}}
+  data-widget-col="12" data-widget-rows="1" data-pinned-id="{{.ID}}" data-widget-data="{{jsonAttr .DataJSON}}"
+  style="--heading-size: {{$style.FontSize}}px; --rule-weight: {{$style.Weight}}px">
+  {{if eq .Type "section"}}<h2 class="widget-title">{{.Title}}</h2>{{end}}{{if $style.ShowLine}}<hr />{{end}}
   <div class="widget-actions">
-    {{if eq .Type "section"}}<button class="widget-btn" data-action="edit-widget" title="Rename"><svg class="icon"><use href="#i-settings"/></svg></button>{{end}}
+    <button class="widget-btn" data-action="edit-widget" title="Section settings"><svg class="icon"><use href="#i-settings"/></svg></button>
     <button class="widget-btn" data-action="toggle-pin" title="Remove"><svg class="icon"><use href="#i-close"/></svg></button>
   </div>
 </article>

@@ -1583,6 +1583,12 @@ html.scroll-locked, html.scroll-locked body { overscroll-behavior: none; }
   transition: transform 0.22s ease; display: flex; flex-direction: column;
 }
 .drawer.show { transform: none; }
+.drawer.widget-popup {
+  inset: auto; width: 340px; max-height: calc(100dvh - 24px);
+  border: 1px solid var(--line); border-radius: 14px;
+  transform: none; transition: none;
+}
+.drawer-backdrop.popup-backdrop { background: transparent; }
 .drawer-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 18px; border-bottom: 1px solid var(--line);
@@ -2702,9 +2708,10 @@ a.savings-link:active { background: var(--surface-2); }
    part its own widget grid. */
 .pinned-board { display: flex; flex-direction: column; gap: 12px; }
 .dash-layout { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; border-radius: var(--radius, 10px); }
-.dash-layout .widget-title { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.dash-layout .widget-title { flex: 0 1 auto; white-space: normal; margin: 0; font-size: var(--heading-size, 17px); font-weight: 600; overflow-wrap: anywhere; }
 .layout-section { margin-top: 10px; }
-.dash-layout hr { flex: 1; margin: 0; border: 0; border-top: 1px solid var(--line-2); }
+.dash-layout .widget-actions { margin-left: auto; }
+.dash-layout hr { flex: 1 0 10%; margin: 0; border: 0; border-top: var(--rule-weight, 1px) solid var(--line-2); }
 /* Outside editing, a title or divider has nothing to press. */
 .pinned-board:not(.editing) .dash-layout .widget-actions { display: none; }
 .pinned-board.editing .dash-layout { padding: 4px 6px 4px 10px; }

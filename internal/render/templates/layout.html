@@ -200,9 +200,25 @@
       </button>
     </div>
     <div class="drawer-body">
-      <div class="field-row">
+      <div class="field-row" id="wLayoutRow" hidden>
+        <label for="wLayout">Section style</label>
+        <select class="field select" id="wLayout">
+          <option value="section">Title</option>
+          <option value="divider">Divider</option>
+          <option value="both">Title with divider</option>
+        </select>
+      </div>
+      <div class="field-row" id="wTitleRow">
         <label for="wTitle">Title</label>
         <input class="field" id="wTitle" type="text" maxlength="120" autocomplete="off" />
+      </div>
+      <div class="field-row" id="wFontRow" hidden>
+        <label for="wFont">Title size (px)</label>
+        <input class="field" type="number" id="wFont" min="12" max="48" required />
+      </div>
+      <div class="field-row" id="wWeightRow" hidden>
+        <label for="wWeight">Divider weight (px)</label>
+        <input class="field" type="number" id="wWeight" min="1" max="10" required />
       </div>
       <div class="field-row" id="wTypeRow">
         <label for="wType">Widget type</label>
