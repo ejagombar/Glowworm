@@ -4698,21 +4698,14 @@ document.addEventListener("DOMContentLoaded", () => {
     try { id = localStorage.getItem("glowworm-import-account") || ""; } catch (e) {}
     return accounts.some((a) => a.id === id) ? id : (accounts[0] ? accounts[0].id : "");
   };
-  // PDFs can go several at once (a statement a month, say), to be read by
-  // the AI; any other file goes on its own.
-  const isPDF = (f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf";
   const upload = (list) => {
     const files = Array.from(list || []);
     if (!files.length) return;
-    if (files.length > 1 && !files.every(isPDF)) {
-      flowMessage("Only PDFs can be imported several at once. Import other files one at a time.", true);
-      return;
-    }
     const fd = new FormData();
     files.forEach((f) => fd.append("file", f));
     const acc = lastImportAccount();
     if (acc) fd.append("account_id", acc);
-    flowMessage(`<span class="spinner"></span> ${files.length > 1 ? `Uploading ${files.length} PDFs…` : `Reading ${esc(files[0].name)}…`}`);
+    flowMessage(`<span class="spinner"></span> ${files.length > 1 ? `Uploading ${files.length} statements…` : `Reading ${esc(files[0].name)}…`}`);
     dataVersion.hold(); // the import's review lives only on this page
     fetch("/api/v1/imports", {
       method: "POST",

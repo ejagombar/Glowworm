@@ -828,3 +828,64 @@ func TestAIStoppedMessageIsPlain(t *testing.T) {
 		t.Fatalf("a vague summary should carry the detail: %q", got)
 	}
 }
+
+func TestUploadCSVs(t *testing.T) {
+	s := newTestService(t)
+	seedImportFixtures(t, s)
+	files := []NamedFile{
+		{Name: "jan.csv", Data: []byte("Date,Description,Payee,Amount\n2026-01-01,\"Tea, cake\",,-5.00")},
+		{Name: "feb.csv", Data: []byte("\xef\xbb\xbfDate,Description,Payee,Amount\r\n2026-02-01,Coffee,,-3.00\r\n")},
+	}
+	b, err := s.UploadCSVs(files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Status != "awaiting_schema" || len(b.Detection.Sample) != 3 || b.Detection.Sample[1][1] != "Tea, cake" {
+		t.Fatalf("unexpected merged CSV: %+v", b)
+	}
+	acc := "acc-main"
+	if _, err := s.saveSchema("Bank", "", userMapping(), b.Detection.Sample[0], 1, &acc); err != nil {
+		t.Fatal(err)
+	}
+	b, err = s.UploadCSVs(files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.AccountID == nil || *b.AccountID != acc || len(stagedByDesc(t, s, b.ID)) != 2 {
+		t.Fatalf("saved format not applied: %+v", b)
+	}
+}
+
+func TestUploadCSVsRejectMismatchBeforeSaving(t *testing.T) {
+	s := newTestService(t)
+	first := NamedFile{Name: "one.csv", Data: []byte(statementCSV)}
+	for _, other := range []NamedFile{
+		first,
+		{Name: "second.pdf", Data: []byte("%PDF")},
+		{Name: "empty.csv"},
+		{Name: "other.csv", Data: []byte("Date,Amount,Payee,Description\n2026-01-01,1,,Tea")},
+		{Name: "separator.csv", Data: []byte(strings.ReplaceAll(statementCSV, ",", ";"))},
+		{Name: "quotes.csv", Data: []byte(statementCSV + "2026-01-01,\"Tea,,-1")},
+		{Name: "short.csv", Data: []byte(statementCSV + "2026-01-01,Tea")},
+	} {
+		var validation *ValidationError
+		if _, err := s.UploadCSVs([]NamedFile{first, other}, nil); !errors.As(err, &validation) {
+			t.Errorf("%s: %v", other.Name, err)
+		}
+	}
+	var count int
+	if err := s.DB.QueryRow("SELECT count(*) FROM import_batches").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("unexpected batches: %d, %v", count, err)
+	}
+}
+
+func TestUploadCSVsRejectSharedTransactionAsHeader(t *testing.T) {
+	s := newTestService(t)
+	_, err := s.UploadCSVs([]NamedFile{
+		{Name: "one.csv", Data: []byte("2026-01-01,Tea,-1\n2026-01-02,Coffee,-2")},
+		{Name: "two.csv", Data: []byte("2026-01-01,Tea,-1\n2026-01-03,Cake,-3")},
+	}, nil)
+	if err == nil {
+		t.Fatal("accepted headerless statements")
+	}
+}
