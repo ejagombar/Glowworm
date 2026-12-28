@@ -16,12 +16,31 @@ import (
 var utf8BOM = []byte("\xef\xbb\xbf")
 
 func ReadCSV(data []byte) ([][]string, string, error) {
+	return readCSV(data, false)
+}
+
+// ReadStatementCSV requires a complete table for merging. A transaction
+// mistaken for a shared header would be discarded from every later file.
+func ReadStatementCSV(data []byte) ([][]string, string, error) {
+	table, delim, err := readCSV(data, true)
+	if err != nil || len(table) < 2 || len(table[0]) < 2 {
+		return nil, "", fmt.Errorf("expected a CSV header and at least one transaction")
+	}
+	for _, cell := range table[0] {
+		if date, _ := tryDate(cell); date != "" {
+			return nil, "", fmt.Errorf("the first row looks like a transaction, not a header")
+		}
+	}
+	return table, delim, nil
+}
+
+func readCSV(data []byte, strict bool) ([][]string, string, error) {
 	data = bytes.TrimPrefix(data, utf8BOM)
 	delim := sniffDelimiter(data)
 	r := csv.NewReader(bytes.NewReader(data))
 	r.Comma = delim
 	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
+	r.LazyQuotes = !strict
 	var out [][]string
 	for {
 		rec, err := r.Read()
@@ -29,7 +48,7 @@ func ReadCSV(data []byte) ([][]string, string, error) {
 			break
 		}
 		if err != nil {
-			if len(out) > 0 {
+			if !strict && len(out) > 0 {
 				break
 			}
 			return nil, "", err

@@ -634,7 +634,7 @@ func (a *App) apiImportUpload(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseMultipartForm(int64(a.Cfg.UploadMaxMB) << 20); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			apiError(w, http.StatusRequestEntityTooLarge, "file_too_large", fmt.Sprintf("That file is larger than %d MB.", a.Cfg.UploadMaxMB))
+			apiError(w, http.StatusRequestEntityTooLarge, "file_too_large", fmt.Sprintf("The upload is larger than %d MB.", a.Cfg.UploadMaxMB))
 		} else {
 			apiError(w, http.StatusBadRequest, "upload_incomplete", "The file didn't arrive complete (the connection may have dropped). Try uploading it again.")
 		}
@@ -663,8 +663,6 @@ func (a *App) apiImportUpload(w http.ResponseWriter, r *http.Request) error {
 	if v := r.FormValue("account_id"); v != "" {
 		accountID = &v
 	}
-	// PDFs are read by the AI, one or several to an import (UploadPDFs);
-	// other files go one at a time.
 	allPDF := true
 	for _, f := range files {
 		allPDF = allPDF && importer.Sniff(f.Name, f.Data) == importer.KindPDF
@@ -675,8 +673,7 @@ func (a *App) apiImportUpload(w http.ResponseWriter, r *http.Request) error {
 	case allPDF:
 		batch, err = a.Imports.UploadPDFs(files, accountID)
 	case len(files) > 1:
-		apiError(w, http.StatusBadRequest, "validation_failed", "Only PDFs can be imported several at once. Import other files one at a time.")
-		return nil
+		batch, err = a.Imports.UploadCSVs(files, accountID)
 	default:
 		batch, err = a.Imports.Upload(files[0].Name, files[0].Data, accountID)
 	}
